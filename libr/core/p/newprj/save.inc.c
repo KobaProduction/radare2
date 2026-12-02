@@ -545,6 +545,96 @@ static void rprj_write_entry(RPrjCursor *cur, ut32 type, RPrjEntryWriter fn) {
 	}
 }
 
+static bool rprj_bin_is_mapped(RPrjCursor *cur, RBinFile *bf) {
+	RPrjMap *map;
+	if (cur->maps) {
+		R_VEC_FOREACH (cur->maps, map) {
+			if (map->fd == bf->fd && R_STR_ISNOTEMPTY (rprj_map_uri (cur, map))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static void rprj_bin_state_write(RPrjCursor *cur) {
+	RCore *core = cur->core;
+	RBuffer *b = cur->b;
+	ut64 count_at = rprj_le32_reserve (b);
+	ut32 count = 0;
+	RPrjMap *map;
+	if (cur->maps) {
+		R_VEC_FOREACH (cur->maps, map) {
+			if (R_STR_ISEMPTY (rprj_map_uri (cur, map))) {
+				continue;
+			}
+			RIODesc *d = map->fd < 0? NULL: r_io_desc_get (core->io, map->fd);
+			rprj_write_le32 (b, d? map->fd: UT32_MAX);
+			rprj_write_le32 (b, (d? d->perm: map->perm) & R_PERM_RWX);
+			rprj_write_le32 (b, map->sperm & R_PERM_RWX);
+			count++;
+		}
+	}
+	rprj_le32_patch (b, count_at, count);
+	rprj_write_le32 (b, core->io->desc? core->io->desc->fd: UT32_MAX);
+	count_at = rprj_le32_reserve (b);
+	count = 0;
+	RListIter *iter;
+	RBinFile *bf;
+	r_list_foreach (core->bin->binfiles, iter, bf) {
+		RBinObject *bo = bf->bo;
+		RIODesc *d = r_io_desc_get (core->io, bf->fd);
+		if (!bo || !bo->plugin || !strcmp (bo->plugin->meta.name, "null")) {
+			continue;
+		}
+		if (!d || bf->inmem || bf->curxtr || !r_list_empty (bf->xtr_data)
+				|| !r_file_is_regular (d->uri) || !rprj_bin_is_mapped (cur, bf)) {
+			R_LOG_WARN ("Project loader state is unsupported for %s", r_str_get (bf->file));
+			continue;
+		}
+		ut8 digest[R_HASH_SIZE_SHA256];
+		if (!rprj_fd_sha256 (core, bf->fd, digest)) {
+			R_LOG_ERROR ("Cannot identify project binary %s", r_str_get (bf->file));
+			cur->checkpoint_failed = true;
+			return;
+		}
+		rprj_write_le32 (b, bf->fd);
+		rprj_write_le32 (b, rprj_st_append (cur->st, bo->plugin->meta.name));
+		rprj_write_le64 (b, bo->baddr);
+		rprj_write_le64 (b, bo->loadaddr);
+		rprj_write_le64 (b, r_buf_size (bf->buf));
+		rprj_write_le32 (b, bf->rawstr);
+		Sdb *layout = sdb_ns (bf->sdb, "elf.relocs.layout", 0);
+		const bool has_layout = bo->is_reloc_patched && layout && sdb_exists (layout, "base");
+		if (bo->is_reloc_patched && (!strcmp (bo->plugin->meta.name, "elf")
+				|| !strcmp (bo->plugin->meta.name, "elf64")) && !has_layout) {
+			R_LOG_ERROR ("Missing native ELF relocation layout for %s", r_str_get (bf->file));
+			cur->checkpoint_failed = true;
+			return;
+		}
+		if (has_layout) {
+			const ut64 base = sdb_num_get (layout, "base", NULL);
+			const ut64 size = sdb_num_get (layout, "size", NULL);
+			RIOMap *got = size? r_io_bank_get_map_at (core->io, core->io->bank, base): NULL;
+			if (size && (!got || !got->name || strcmp (got->name, ".got.r2")
+					|| r_io_map_from (got) != base || r_io_map_size (got) != size)) {
+				R_LOG_ERROR ("Missing saved .got.r2 map for %s", r_str_get (bf->file));
+				cur->checkpoint_failed = true;
+				return;
+			}
+		}
+		ut32 flags = (core->bin->cur == bf? RPRJ_BIN_SELECTED: 0)
+			| (bo->is_reloc_patched? RPRJ_BIN_RELOCATED: 0) | (has_layout? RPRJ_BIN_ELF_LAYOUT: 0);
+		rprj_write_le32 (b, flags);
+		r_buf_write (b, digest, sizeof (digest));
+		rprj_write_le64 (b, has_layout? sdb_num_get (layout, "base", NULL): 0);
+		rprj_write_le64 (b, has_layout? sdb_num_get (layout, "size", NULL): 0);
+		rprj_write_le64 (b, has_layout? sdb_num_get (layout, "budget", NULL): 0);
+		count++;
+	}
+	rprj_le32_patch (b, count_at, count);
+}
+
 static RBuffer *rprj_capture(RCore *core, bool checkpoint) {
 	RBuffer *b = r_buf_new ();
 	if (!b) {
@@ -563,7 +653,15 @@ static RBuffer *rprj_capture(RCore *core, bool checkpoint) {
 		rprj_write_entry (&cur, RPRJ_INFO, rprj_info_write_entry);
 	}
 	if (!checkpoint) {
+		if (cur.maps) {
+			RVecPrjMap_sort (cur.maps, rprj_map_priority_cmp);
+		}
 		rprj_write_entry (&cur, RPRJ_MAPS, rprj_maps_write);
+		rprj_write_entry (&cur, RPRJ_BIN_STATE, rprj_bin_state_write);
+		if (cur.maps) {
+			RVecPrjMap_sort (cur.maps, rprj_map_cmp);
+			rprj_maps_assign_order (cur.maps);
+		}
 	}
 	rprj_write_entry (&cur, RPRJ_MODS, rprj_mods_write);
 	if (!checkpoint) {
@@ -582,9 +680,8 @@ static RBuffer *rprj_capture(RCore *core, bool checkpoint) {
 	rprj_write_entry (&cur, RPRJ_HINT, rprj_hints_write);
 	rprj_write_entry (&cur, RPRJ_FUNC, rprj_function_write);
 	rprj_write_entry (&cur, RPRJ_XREF, rprj_xref_write);
-	if (checkpoint) {
-		rprj_write_entry (&cur, RPRJ_CHECKPOINT_STATE, rprj_checkpoint_write);
-	}
+	cur.relative_state = !checkpoint;
+	rprj_write_entry (&cur, checkpoint? RPRJ_CHECKPOINT_STATE: RPRJ_ANALYSIS_STATE, rprj_checkpoint_write);
 	if (!checkpoint) {
 		rprj_write_entry (&cur, RPRJ_BRKP, rprj_breakpoint_write);
 	}
@@ -605,10 +702,15 @@ static RBuffer *rprj_capture(RCore *core, bool checkpoint) {
 static bool r_core_newprj_save(RCore *core, const char *file) {
 	RBuffer *b = rprj_capture (core, false);
 	if (!b) {
+		R_LOG_ERROR ("Cannot capture complete project state");
 		return false;
 	}
 	ut64 size;
 	const ut8 *data = r_buf_data (b, &size);
+	// Do not remove the previous snapshot until capture has succeeded.
+	if (r_file_exists (file)) {
+		r_file_rm (file);
+	}
 	const bool ok = r_file_dump (file, data, size, false);
 	if (!ok) {
 		R_LOG_ERROR ("Cannot write file");

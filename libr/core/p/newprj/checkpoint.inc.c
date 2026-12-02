@@ -1,6 +1,12 @@
-/* Internal data-only analysis checkpoint extension, Briareus.
- * The upstream binary project records intentionally omit instruction offsets.
- * Preserve them and analysis variables without executing a project script. */
+// Extended native analysis state; legacy data-only checkpoints keep absolute addresses.
+static void rprj_state_write_addr(RPrjCursor *cur, ut64 addr) {
+	if (cur->relative_state) {
+		rprj_write_project_addr (cur->b, rprj_mod_addr (cur, addr));
+	} else {
+		rprj_write_le64 (cur->b, addr);
+	}
+}
+
 static void rprj_checkpoint_write(RPrjCursor *cur) {
 	RBuffer *b = cur->b;
 	RList *fcns = r_anal_get_fcns (cur->core->anal);
@@ -8,7 +14,7 @@ static void rprj_checkpoint_write(RPrjCursor *cur) {
 	RAnalFunction *fcn;
 	rprj_write_le32 (b, r_list_length (fcns));
 	r_list_foreach (fcns, it, fcn) {
-		rprj_write_le64 (b, fcn->addr);
+		rprj_state_write_addr (cur, fcn->addr);
 		rprj_write_le32 (b, fcn->ninstr);
 		rprj_write_le64 (b, fcn->stack);
 		rprj_write_le64 (b, fcn->bp_off);
@@ -20,31 +26,38 @@ static void rprj_checkpoint_write(RPrjCursor *cur) {
 		RAnalBlock **slot;
 		R_VEC_FOREACH (&fcn->bbs, slot) {
 			RAnalBlock *bb = *slot;
-			if (bb->ninstr < 0 || bb->ninstr >= UT16_MAX / 2
+			if (bb->ninstr < 0 || bb->ninstr >= UT16_MAX / 2 || (ut64)bb->ninstr > bb->size
 				|| (bb->ninstr > 1 && (!bb->op_pos || bb->op_pos_size < bb->ninstr - 1))) {
 				cur->checkpoint_failed = true;
 				return;
 			}
-			rprj_write_le64 (b, bb->addr);
+			rprj_state_write_addr (cur, bb->addr);
 			rprj_write_le32 (b, bb->ninstr);
 			rprj_write_le32 (b, bb->stackptr);
 			rprj_write_le32 (b, bb->parent_stackptr);
 			rprj_write_le64 (b, bb->cmpval);
 			rprj_write_le32 (b, bb->cmpreg? rprj_st_append (cur->st, bb->cmpreg): UT32_MAX);
+			ut32 previous = 0;
 			for (int i = 1; i < bb->ninstr; i++) {
-				rprj_write_le32 (b, bb->op_pos[i - 1]);
+				const ut32 offset = bb->op_pos[i - 1];
+				if (offset <= previous || offset >= bb->size || offset >= UT16_MAX) {
+					cur->checkpoint_failed = true;
+					return;
+				}
+				rprj_write_le32 (b, offset);
+				previous = offset;
 			}
 			RAnalSwitchOp *sw = bb->switch_op;
 			rprj_write_le32 (b, sw? 1: 0);
 			if (sw) {
-				rprj_write_le64 (b, sw->addr);
+				rprj_state_write_addr (cur, sw->addr);
 				rprj_write_le64 (b, sw->min_val);
 				rprj_write_le64 (b, sw->max_val);
-				rprj_write_le64 (b, sw->def_val);
-				rprj_write_le64 (b, sw->baddr);
-				rprj_write_le64 (b, sw->daddr);
-				rprj_write_le64 (b, sw->vtbl_addr);
-				rprj_write_le64 (b, sw->jump_addr);
+				rprj_state_write_addr (cur, sw->def_val);
+				rprj_state_write_addr (cur, sw->baddr);
+				rprj_state_write_addr (cur, sw->daddr);
+				rprj_state_write_addr (cur, sw->vtbl_addr);
+				rprj_state_write_addr (cur, sw->jump_addr);
 				rprj_write_le64 (b, sw->lowcase);
 				rprj_write_le32 (b, sw->dsize);
 				rprj_write_le32 (b, sw->amount);
@@ -58,15 +71,15 @@ static void rprj_checkpoint_write(RPrjCursor *cur) {
 				}
 				rprj_write_le32 (b, sw->deps_count);
 				for (int i = 0; i < sw->deps_count; i++) {
-					rprj_write_le64 (b, sw->deps[i]);
+					rprj_state_write_addr (cur, sw->deps[i]);
 				}
 				rprj_write_le32 (b, r_list_length (sw->cases));
 				RListIter *ci;
 				RAnalCaseOp *c;
 				r_list_foreach (sw->cases, ci, c) {
-					rprj_write_le64 (b, c->addr);
+					rprj_state_write_addr (cur, c->addr);
 					rprj_write_le64 (b, c->value);
-					rprj_write_le64 (b, c->jump);
+					rprj_state_write_addr (cur, c->jump);
 				}
 			}
 		}
@@ -111,8 +124,18 @@ static bool rprj_cp_read64(RPrjCursor *cur, ut64 end, ut64 *v) {
 	return true;
 }
 
+static bool rprj_state_read_addr(RPrjCursor *cur, ut64 end, ut64 *addr) {
+	if (!cur->relative_state) {
+		return rprj_cp_read64 (cur, end, addr);
+	}
+	R2ProjectAddr a;
+	return rprj_cp_read32 (cur, end, &a.mod) && rprj_cp_read64 (cur, end, &a.delta)
+		&& rprj_mod_va (cur, &a, addr);
+}
+
 #define CP32(v) do { if (!rprj_cp_read32 (cur, end, &(v))) { return false; } } while (0)
 #define CP64(v) do { if (!rprj_cp_read64 (cur, end, &(v))) { return false; } } while (0)
+#define CPADDR(v) do { if (!rprj_state_read_addr (cur, end, &(v))) { return false; } } while (0)
 
 static bool rprj_checkpoint_switch_load(RPrjCursor *cur, ut64 end, RAnalBlock *bb) {
 	ut32 present;
@@ -124,14 +147,14 @@ static bool rprj_checkpoint_switch_load(RPrjCursor *cur, ut64 end, RAnalBlock *b
 		return true;
 	}
 	ut64 addr, min, max, def;
-	CP64 (addr); CP64 (min); CP64 (max); CP64 (def);
+	CPADDR (addr); CP64 (min); CP64 (max); CPADDR (def);
 	RAnalSwitchOp *sw = r_anal_switch_op_new (addr, min, max, def);
 	if (!sw) {
 		return false;
 	}
 	r_anal_switch_op_free (bb->switch_op);
 	bb->switch_op = sw; /* core owns it, including on rejected restore */
-	CP64 (sw->baddr); CP64 (sw->daddr); CP64 (sw->vtbl_addr); CP64 (sw->jump_addr);
+	CPADDR (sw->baddr); CPADDR (sw->daddr); CPADDR (sw->vtbl_addr); CPADDR (sw->jump_addr);
 	ut64 low;
 	CP64 (low);
 	sw->lowcase = (st64)low;
@@ -155,15 +178,15 @@ static bool rprj_checkpoint_switch_load(RPrjCursor *cur, ut64 end, RAnalBlock *b
 	}
 	sw->deps_count = ndeps;
 	for (ut32 i = 0; i < ndeps; i++) {
-		CP64 (sw->deps[i]);
+		CPADDR (sw->deps[i]);
 	}
 	CP32 (ncases);
-	if (ncases > (end - r_buf_at (cur->b)) / 24) {
+	if (ncases > (end - r_buf_at (cur->b)) / (cur->relative_state? 32: 24)) {
 		return false;
 	}
 	for (ut32 i = 0; i < ncases; i++) {
 		ut64 a, value, jump;
-		CP64 (a); CP64 (value); CP64 (jump);
+		CPADDR (a); CP64 (value); CPADDR (jump);
 		if (!r_anal_switch_op_add_case (sw, a, value, jump)) {
 			return false;
 		}
@@ -175,7 +198,7 @@ static bool rprj_checkpoint_switch_load(RPrjCursor *cur, ut64 end, RAnalBlock *b
 static bool rprj_checkpoint_block_load(RPrjCursor *cur, ut64 end, RAnalFunction *fcn) {
 	ut64 addr, cmpval;
 	ut32 ninstr, sp, parent, cmpreg;
-	CP64 (addr); CP32 (ninstr); CP32 (sp); CP32 (parent); CP64 (cmpval); CP32 (cmpreg);
+	CPADDR (addr); CP32 (ninstr); CP32 (sp); CP32 (parent); CP64 (cmpval); CP32 (cmpreg);
 	RAnalBlock *bb = r_anal_function_bbget_at (cur->core->anal, fcn, addr);
 	if (!bb || ninstr >= UT16_MAX / 2 || ninstr > bb->size) {
 		return false;
@@ -258,7 +281,7 @@ static bool rprj_checkpoint_load(RPrjCursor *cur, ut64 end) {
 	for (ut32 i = 0; i < count; i++) {
 		ut64 addr, stack, bp, save;
 		ut32 ninstr, pop, flags, nblocks, nvars;
-		CP64 (addr); CP32 (ninstr); CP64 (stack); CP64 (bp); CP64 (save);
+		CPADDR (addr); CP32 (ninstr); CP64 (stack); CP64 (bp); CP64 (save);
 		CP32 (pop); CP32 (flags); CP32 (nblocks);
 		RAnalFunction *fcn = r_anal_get_function_at (cur->core->anal, addr);
 		if (!fcn || nblocks != RVecAnalBlockPtr_length (&fcn->bbs) || ninstr > ST32_MAX) {
@@ -294,3 +317,4 @@ static bool rprj_checkpoint_load(RPrjCursor *cur, ut64 end) {
 
 #undef CP32
 #undef CP64
+#undef CPADDR

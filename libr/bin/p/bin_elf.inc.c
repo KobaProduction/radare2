@@ -2218,31 +2218,53 @@ static RVecRBinReloc *patch_relocs(RBinFile *bf) {
 	if (!eo->g_reloc_num) {
 		return NULL;
 	}
-	RIOBank *bank = b->iob.bank_get (io, io->bank);
-	RListIter *iter;
-	RIOMapRef *mapref;
-	RIOMap *g = NULL;
-	ut64 offset = 0;
-	r_list_foreach (bank->maprefs, iter, mapref) {
-		RIOMap *map = b->iob.map_get (io, mapref->id);
-		if (r_io_map_from (map) > offset) {
-			offset = r_io_map_from (map);
-			g = map;
+	Sdb *layout = sdb_ns (bf->sdb, "elf.relocs.layout", 0);
+	const bool replay = layout && sdb_bool_get (layout, "restore", NULL);
+	ut64 n_vaddr;
+	ut64 saved_size = 0;
+	ut64 saved_budget = 0;
+	if (replay) {
+		n_vaddr = sdb_num_get (layout, "base", NULL);
+		saved_size = sdb_num_get (layout, "size", NULL);
+		saved_budget = sdb_num_get (layout, "budget", NULL);
+		if (saved_budget > GOTR2_GROWTH_MAX || saved_size > UT64_MAX - n_vaddr) {
+			return NULL;
 		}
-	}
-	if (!g) {
-		return NULL;
-	}
-	ut64 n_vaddr = g->itv.addr + g->itv.size;
-	// the loader put the slot area below its NOBITS block; 0 without shdr
-	if (eo->ehdr.e_type == ET_REL && eo->etrel_slots) {
-		n_vaddr = elf_io_addr (bf, eo, eo->baddr + eo->etrel_slots);
-	}
-	// branch and lo12 relocs cannot encode a misaligned import slot address
-	if (eo->ehdr.e_type == ET_REL && (eo->ehdr.e_machine == EM_PPC64
-			|| eo->ehdr.e_machine == EM_PPC || eo->ehdr.e_machine == EM_AARCH64
-			|| eo->ehdr.e_machine == EM_ARM || eo->ehdr.e_machine == EM_BPF)) {
-		n_vaddr = (n_vaddr + cdsz - 1) & ~(cdsz - 1);
+		if (saved_size) {
+			RIOMap *map = b->iob.map_get_at (io, n_vaddr);
+			if (!map || !map->name || strcmp (map->name, ".got.r2")
+					|| r_io_map_from (map) != n_vaddr || r_io_map_size (map) != saved_size) {
+				R_LOG_ERROR ("Cannot restore the saved .got.r2 map");
+				return NULL;
+			}
+		}
+	} else {
+		RIOBank *bank = b->iob.bank_get (io, io->bank);
+		RListIter *iter;
+		RIOMapRef *mapref;
+		RIOMap *g = NULL;
+		ut64 offset = 0;
+		r_list_foreach (bank->maprefs, iter, mapref) {
+			RIOMap *map = b->iob.map_get (io, mapref->id);
+			if (map && r_io_map_from (map) > offset) {
+				offset = r_io_map_from (map);
+				g = map;
+			}
+		}
+		if (!g) {
+			return NULL;
+		}
+		n_vaddr = g->itv.addr + g->itv.size;
+		// the loader put the slot area below its NOBITS block; 0 without shdr
+		if (eo->ehdr.e_type == ET_REL && eo->etrel_slots) {
+			n_vaddr = elf_io_addr (bf, eo, eo->baddr + eo->etrel_slots);
+		}
+		// branch and lo12 relocs cannot encode a misaligned import slot address
+		if (eo->ehdr.e_type == ET_REL && (eo->ehdr.e_machine == EM_PPC64
+				|| eo->ehdr.e_machine == EM_PPC || eo->ehdr.e_machine == EM_AARCH64
+				|| eo->ehdr.e_machine == EM_ARM || eo->ehdr.e_machine == EM_BPF)) {
+			n_vaddr = (n_vaddr + cdsz - 1) & ~(cdsz - 1);
+		}
 	}
 	const RVecRBinElfReloc *relocs = Elf_(load_relocs) (eo);
 	if (!relocs) {
@@ -2282,7 +2304,8 @@ static RVecRBinReloc *patch_relocs(RBinFile *bf) {
 			ht_uu_update (side, reloc->sym, mag);
 		}
 	}
-	ut64 budget = span_budget (b, eo, n_vaddr, cdsz);
+	const ut64 initial_budget = replay? saved_budget: span_budget (b, eo, n_vaddr, cdsz);
+	ut64 budget = initial_budget;
 	ut64 vaddr = n_vaddr;
 	ut64 toc_base = UT64_MAX;
 	const ut64 arm_arch = (eo->ehdr.e_machine == EM_ARM)? arm_cpu_arch (eo): 0;
@@ -2400,15 +2423,31 @@ static RVecRBinReloc *patch_relocs(RBinFile *bf) {
 	ht_uu_free (lead_by_sym);
 	ht_uu_free (tail_by_sym);
 	ht_uu_free (slot_flags);
-	if (vaddr > n_vaddr) {
-		char *muri = r_str_newf ("malloc://%" PFMT64u, vaddr - n_vaddr);
-		if (muri && b->iob.open_at (io, muri, R_PERM_R, 0664, n_vaddr)) {
-			RIOMap *gotr2map = b->iob.map_get_at (io, n_vaddr);
-			if (gotr2map) {
-				gotr2map->name = strdup (".got.r2");
-			}
+	if (replay) {
+		if (vaddr < n_vaddr || vaddr - n_vaddr != saved_size) {
+			R_LOG_ERROR ("Restored .got.r2 layout differs from the saved layout");
+			RVecRBinReloc_free (ret);
+			return NULL;
 		}
-		free (muri);
+	} else {
+		if (vaddr > n_vaddr) {
+			char *muri = r_str_newf ("malloc://%" PFMT64u, vaddr - n_vaddr);
+			if (muri && b->iob.open_at (io, muri, R_PERM_R, 0664, n_vaddr)) {
+				RIOMap *gotr2map = b->iob.map_get_at (io, n_vaddr);
+				if (gotr2map) {
+					free (gotr2map->name);
+					gotr2map->name = strdup (".got.r2");
+				}
+			}
+			free (muri);
+		}
+		// Remember native allocation inputs so project replay keeps the same slots.
+		layout = sdb_ns (bf->sdb, "elf.relocs.layout", 1);
+		if (layout) {
+			sdb_num_set (layout, "base", n_vaddr, 0);
+			sdb_num_set (layout, "size", vaddr - n_vaddr, 0);
+			sdb_num_set (layout, "budget", initial_budget, 0);
+		}
 	}
 	return ret;
 }

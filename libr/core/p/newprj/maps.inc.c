@@ -4,6 +4,7 @@
 
 #include "newprj.h"
 #include <r_util/r_json.h>
+#include <r_hash.h>
 
 #define RPRJ_MOD_MATCH_MIN_SCORE 60
 
@@ -73,10 +74,10 @@ static ut32 rprj_checksum(RCore *core, ut64 va, ut64 size) {
 	return csum;
 }
 
-static void rprj_map_add(RPrjCursor *cur, RVecPrjMap *maps, const char *name, const char *file,
+static RPrjMap *rprj_map_add(RPrjCursor *cur, RVecPrjMap *maps, const char *name, const char *file,
 		ut64 pmin, ut64 pmax, ut64 vmin, ut64 vmax, int perm) {
 	if (vmax < vmin) {
-		return;
+		return NULL;
 	}
 	const int order = (int)RVecPrjMap_length (maps);
 	RPrjMap *map = RVecPrjMap_emplace_back (maps);
@@ -87,8 +88,12 @@ static void rprj_map_add(RPrjCursor *cur, RVecPrjMap *maps, const char *name, co
 	map->vmin = vmin;
 	map->vmax = vmax;
 	map->perm = perm;
+	map->fd = -1;
+	map->priority = 0;
+	map->sperm = perm;
 	map->order = order;
 	map->csum = rprj_checksum (cur->core, vmin, rprj_range_size (vmin, vmax));
+	return map;
 }
 
 static int rprj_map_cmp(const RPrjMap *ma, const RPrjMap *mb) {
@@ -99,6 +104,13 @@ static int rprj_map_cmp(const RPrjMap *ma, const RPrjMap *mb) {
 		return 1;
 	}
 	return ma->vmax < mb->vmax? -1: ma->vmax > mb->vmax;
+}
+
+static int rprj_map_priority_cmp(const RPrjMap *ma, const RPrjMap *mb) {
+	if (ma->priority != mb->priority) {
+		return ma->priority < mb->priority? -1: 1;
+	}
+	return ma->order - mb->order;
 }
 
 static void rprj_maps_assign_order(RVecPrjMap *maps) {
@@ -268,6 +280,16 @@ static RVecPrjMap *rprj_maps_from_io(RPrjCursor *cur) {
 	if (!r_id_storage_get_lowest (storage, &mapid)) {
 		return rprj_maps_done (maps);
 	}
+	HtUU *priorities = ht_uu_new0 ();
+	RIOBank *bank = r_io_bank_get (core->io, core->io->bank);
+	if (priorities && bank) {
+		ut32 priority = 1;
+		RListIter *iter;
+		RIOMapRef *ref;
+		r_list_foreach (bank->maprefs, iter, ref) {
+			ht_uu_insert (priorities, ref->id, priority++);
+		}
+	}
 	do {
 		RIOMap *m = r_id_storage_get (storage, mapid);
 		if (!m) {
@@ -279,8 +301,14 @@ static RVecPrjMap *rprj_maps_from_io(RPrjCursor *cur) {
 		const ut64 pa_size = r_itv_size (m->itv);
 		const ut64 pa_end = rprj_range_end (pa, pa_size);
 		const char *file = r_io_fd_get_name (core->io, m->fd);
-		rprj_map_add (cur, maps, r_str_get (m->name), file, pa, pa_end, va, va_end, m->perm);
+		RPrjMap *map = rprj_map_add (cur, maps, r_str_get (m->name), file, pa, pa_end, va, va_end, m->perm);
+		if (map) {
+			map->fd = m->fd;
+			map->sperm = m->sperm;
+			map->priority = priorities? ht_uu_find (priorities, mapid, NULL): 0;
+		}
 	} while (r_id_storage_get_next (storage, &mapid));
+	ht_uu_free (priorities);
 	return rprj_maps_done (maps);
 }
 
@@ -377,16 +405,23 @@ static void rprj_map_write_one(RBuffer *b, R2ProjectMap *map) {
 	r_buf_write (b, buf, sizeof (buf));
 }
 
+static const char *rprj_map_uri(RPrjCursor *cur, RPrjMap *map) {
+	RIO *io = cur->core->io;
+	RIODesc *d = map->fd < 0? NULL: r_io_desc_get (io, map->fd);
+	if (d && R_STR_ISNOTEMPTY (d->uri)) {
+		return d->uri;
+	}
+	return R_STR_ISNOTEMPTY (map->file)? map->file: io->desc? io->desc->uri: NULL;
+}
+
 static void rprj_maps_write(RPrjCursor *cur) {
 	RVecPrjMap *maps = cur->maps;
 	if (!maps) {
 		return;
 	}
-	RCore *core = cur->core;
-	const char *fallback_uri = core->io->desc? core->io->desc->uri: NULL;
 	RPrjMap *map;
 	R_VEC_FOREACH (maps, map) {
-		const char *uri = R_STR_ISNOTEMPTY (map->file)? map->file: fallback_uri;
+		const char *uri = rprj_map_uri (cur, map);
 		if (R_STR_ISEMPTY (uri)) {
 			continue;
 		}
@@ -403,34 +438,201 @@ static void rprj_maps_write(RPrjCursor *cur) {
 	}
 }
 
-static void rprj_maps_restore(RPrjCursor *cur) {
+// Allow only the static map handlers supported by upstream project restore.
+static RIOPlugin *rprj_map_plugin(RIO *io, const char *uri) {
+	const bool has_scheme = strstr (uri, "://") != NULL;
+	if (has_scheme && !R_STR_STARTSWITH_ANY (uri,
+			"malloc://", "hex://", "null://", "sparse://", "ihex://", "xalz://", "zip://")) {
+		return NULL;
+	}
+	RIOPlugin *plugin = r_io_plugin_resolve (io, uri, false);
+	if (!has_scheme || !plugin) {
+		return plugin;
+	}
+	const char *name = plugin->meta.name;
+	if (name && ((r_str_startswith (uri, name) && r_str_startswith (uri + strlen (name), "://"))
+			|| (!strcmp (name, "malloc") && r_str_startswith (uri, "hex://")))) {
+		return plugin;
+	}
+	return NULL;
+}
+
+typedef struct {
+	ut32 fd;
+	ut32 perm;
+	ut32 sperm;
+} RPrjMapState;
+
+static bool rprj_map_state_read(RBuffer *state, RPrjMapState *ms) {
+	return rprj_read_le32 (state, &ms->fd) && rprj_read_le32 (state, &ms->perm)
+		&& rprj_read_le32 (state, &ms->sperm) && ms->perm <= R_PERM_RWX && ms->sperm <= R_PERM_RWX;
+}
+
+static bool rprj_map_count_read(RBuffer *state, ut64 mapsize, ut32 *count) {
+	return !(mapsize % RPRJ_MAP_SIZE) && rprj_read_le32 (state, count)
+		&& *count == mapsize / RPRJ_MAP_SIZE;
+}
+
+// Keep descriptor identity separate from URI: the same file can be mapped twice.
+static RIODesc *rprj_restore_desc(RCore *core, HtUU *fds, const char *uri, RIOPlugin *plugin, ut32 saved_fd, int perm) {
+	if (saved_fd == UT32_MAX) {
+		RIODesc *d = r_io_desc_get_byuri (core->io, uri);
+		return d? d: r_io_desc_open_plugin (core->io, plugin, uri, perm? perm: R_PERM_R, 0644);
+	}
+	bool found;
+	ut64 fd = ht_uu_find (fds, saved_fd, &found);
+	if (found) {
+		RIODesc *d = r_io_desc_get (core->io, (int)fd);
+		return d && !strcmp (d->uri, uri) && (d->perm & R_PERM_RWX) == perm? d: NULL;
+	}
+	RIODesc *d = r_io_desc_open_plugin (core->io, plugin, uri, perm? perm: R_PERM_R, 0644);
+	if (d && !ht_uu_insert (fds, saved_fd, d->fd)) {
+		r_io_desc_close (d);
+		return NULL;
+	}
+	return d;
+}
+
+static bool rprj_maps_restore(RPrjCursor *cur, RBuffer *state, HtUU *fds) {
 	RCore *core = cur->core;
 	RBuffer *b = cur->b;
 	const ut64 end = r_buf_size (b);
+	ut32 count = 0;
+	if (state && !rprj_map_count_read (state, end, &count)) {
+		return false;
+	}
 	while (r_buf_at (b) + RPRJ_MAP_SIZE <= end) {
 		R2ProjectMap map;
 		if (!rprj_map_read (b, &map) || map.vmax < map.vmin || map.pmax < map.pmin) {
-			break;
+			return !state;
 		}
 		const char *uri = rprj_st_get (cur->st, map.uri);
-		if (!uri) {
-			continue;
-		}
 		const int perm = map.perm & R_PERM_RWX;
-		RIODesc *d = r_io_desc_get_byuri (core->io, uri);
-		if (!d) {
-			d = r_io_open_nomap (core->io, uri, perm? perm: R_PERM_R, 0644);
+		RPrjMapState ms = { UT32_MAX, perm, perm };
+		if (state && !rprj_map_state_read (state, &ms)) {
+			return false;
 		}
-		if (!d) {
+		RIOPlugin *plugin = uri? rprj_map_plugin (core->io, uri): NULL;
+		if (!plugin) {
+			R_LOG_WARN ("Skipping project map with disallowed URI handler");
+			if (state) {
+				return false;
+			}
 			continue;
 		}
-		RIOMap *m = r_io_map_add (core->io, d->fd, perm? perm: d->perm, map.pmin, map.vmin, rprj_range_size (map.vmin, map.vmax));
+		RIODesc *d = rprj_restore_desc (core, fds, uri, plugin, ms.fd, ms.perm);
+		if (!d) {
+			if (state) {
+				return false;
+			}
+			continue;
+		}
+		RIOMap *m = r_io_map_add (core->io, d->fd, state? perm: perm? perm: d->perm,
+			map.pmin, map.vmin, rprj_range_size (map.vmin, map.vmax));
+		if (state && (!m || m->perm != perm)) {
+			return false;
+		}
 		const char *name = rprj_st_get (cur->st, map.name);
 		if (m && R_STR_ISNOTEMPTY (name)) {
 			r_io_map_set_name (m, name);
 		}
+		if (m && state) {
+			m->sperm = ms.sperm;
+		}
 		r_io_use_fd (core->io, d->fd);
 	}
+	return true;
+}
+
+// Validate static sources and descriptor associations without touching the live IO.
+static bool rprj_maps_preflight(RPrjCursor *cur, RBuffer *maps, RBuffer *state, HtUU *uris, HtUU *got) {
+	ut32 count;
+	if (!rprj_map_count_read (state, r_buf_size (maps), &count)) {
+		return false;
+	}
+	ut32 i;
+	for (i = 0; i < count; i++) {
+		R2ProjectMap map;
+		RPrjMapState ms;
+		if (!rprj_map_read (maps, &map) || !rprj_map_state_read (state, &ms)
+				|| map.vmax < map.vmin || map.pmax < map.pmin
+				|| !rprj_range_size (map.vmin, map.vmax)) {
+			return false;
+		}
+		const char *uri = rprj_st_get (cur->st, map.uri);
+		if (!uri || !rprj_map_plugin (cur->core->io, uri)) {
+			R_LOG_ERROR ("Disallowed project map URI handler");
+			return false;
+		}
+		if (!strstr (uri, "://") && !r_file_exists (uri)) {
+			R_LOG_ERROR ("Missing project map file: %s", uri);
+			return false;
+		}
+		if ((map.perm & R_PERM_RWX) & ~ms.perm) {
+			return false;
+		}
+		const char *name = rprj_st_get (cur->st, map.name);
+		if (name && !strcmp (name, ".got.r2")) {
+			const ut64 size = rprj_range_size (map.vmin, map.vmax);
+			if (!ht_uu_insert (got, map.vmin, size)) {
+				return false;
+			}
+		}
+		if (ms.fd != UT32_MAX) {
+			bool found;
+			ut64 previous = ht_uu_find (uris, ms.fd, &found);
+			if (found) {
+				const char *other = rprj_st_get (cur->st, previous >> 32);
+				if (!other || strcmp (uri, other) || (ut32)previous != ms.perm) {
+					return false;
+				}
+			} else if (!ht_uu_insert (uris, ms.fd, ((ut64)map.uri << 32) | ms.perm)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+static bool rprj_buffer_sha256(RBuffer *buffer, ut8 digest[R_HASH_SIZE_SHA256]) {
+	const ut64 size = r_buf_size (buffer);
+	if (!size || size == UT64_MAX) {
+		return false;
+	}
+	RHash *hash = r_hash_new (false, R_HASH_SHA256);
+	if (!hash) {
+		return false;
+	}
+	r_hash_do_begin (hash, R_HASH_SHA256);
+	ut8 buf[8192];
+	ut64 at = 0;
+	while (at < size) {
+		const int len = R_MIN ((ut64)sizeof (buf), size - at);
+		if (r_buf_read_at (buffer, at, buf, len) != len) {
+			break;
+		}
+		r_hash_do_sha256 (hash, buf, len);
+		at += len;
+	}
+	const bool ok = at == size;
+	if (ok) {
+		r_hash_do_end (hash, R_HASH_SHA256);
+		memcpy (digest, hash->digest, R_HASH_SIZE_SHA256);
+	}
+	r_hash_free (hash);
+	return ok;
+}
+
+static bool rprj_fd_sha256(RCore *core, int fd, ut8 digest[R_HASH_SIZE_SHA256]) {
+	RIO *io = core->io;
+	const ut64 pos = r_io_fd_seek (io, fd, 0, SEEK_CUR);
+	RBuffer *buffer = r_buf_new_with_io (&core->bin->iob, fd);
+	const bool ok = buffer && rprj_buffer_sha256 (buffer, digest);
+	r_unref (buffer);
+	if (pos != UT64_MAX) {
+		r_io_fd_seek (io, fd, pos, SEEK_SET);
+	}
+	return ok;
 }
 
 static bool rprj_mods_read(RBuffer *b, R2ProjectMod *mod) {

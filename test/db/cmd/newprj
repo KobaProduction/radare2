@@ -1493,3 +1493,26 @@ EXPECT=<<EOF
 0x00001040 data Cd 2
 EOF
 RUN
+
+NAME=newprj open restores analyzed instruction metadata
+FILE=hex://b807000000c3
+ARGS=-a x86 -b 64 -m 0x1000
+CMDS=<<END
+mkdir .tmp
+af @ 0x1000
+aflj~{[0].ninstrs}
+afbj~{[0].instrs} @ 0x1000
+prj save .tmp/newprj-instruction-state.prj > /dev/null
+o--
+prj open .tmp/newprj-instruction-state.prj > /dev/null
+aflj~{[0].ninstrs}
+afbj~{[0].instrs} @ 0x1000
+rm .tmp/newprj-instruction-state.prj
+END
+EXPECT=<<END
+2
+[4096,4101]
+2
+[4096,4101]
+END
+RUN

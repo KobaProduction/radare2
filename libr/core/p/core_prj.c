@@ -85,9 +85,6 @@ static RCmdResult prj_save(RCmdContext *ctx, const char *file) {
 		R_LOG_ERROR ("File exists");
 		return (RCmdResult) { .status = 1 };
 	}
-	if (exists) {
-		r_file_rm (file);
-	}
 	return (RCmdResult) { .status = r_core_newprj_save (core, file)? 0: 1 };
 }
 
