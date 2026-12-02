@@ -21,6 +21,10 @@ static bool rprj_global_clear_cb(void *user, const char *key, const char *value)
 }
 
 static void rprj_type_load(RPrjCursor *cur, int mode, ut64 next_entry) {
+	// Load the selected ABI's base types before restoring analyst types.
+	if (mode & R_CORE_NEWPRJ_MODE_LOAD) {
+		r_core_anal_type_init (cur->core);
+	}
 	RBuffer *b = cur->b;
 	while (rprj_entry_has (b, next_entry, 8)) {
 		ut32 key_index, value_index;

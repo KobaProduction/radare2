@@ -36,7 +36,6 @@ prj save .tmp/newprj-globals.prj > /dev/null
 k anal/global.inferred.0x900=uint8_t
 prj open .tmp/newprj-globals.prj > /dev/null
 k anal/global.inferred.0x900
-prj load .tmp/newprj-globals.prj > /dev/null
 avgj
 tsc Pair
 tss Pair[2]
