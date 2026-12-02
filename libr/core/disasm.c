@@ -2426,7 +2426,7 @@ static void print_var_summary(RDisasmState *ds, RAnalFcnVarsCache *cache) {
 }
 
 static bool empty_signature(const char *s) {
-	return (s && !strncmp (s, "void ", 5) && strstr (s, "()"));
+	return s && (!strncmp (s, "void ", 5) || r_str_startswith (s, "? ")) && strstr (s, "()");
 }
 
 static void ds_show_functions(RDisasmState *ds) {

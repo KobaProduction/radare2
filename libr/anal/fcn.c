@@ -3202,7 +3202,7 @@ static char *function_signature_string(const char *name, const char *ret_type, R
 		}
 	}
 	if (ok) {
-		signature = r_str_newf ("%s %s (%s);", r_str_get_fail (ret_type, "void"), r_str_get_fail (sane, name), r_strbuf_get (&args));
+		signature = r_str_newf ("%s %s (%s);", r_str_get_fail (ret_type, "?"), r_str_get_fail (sane, name), r_strbuf_get (&args));
 	}
 	free (sane);
 	r_strbuf_fini (&args);
@@ -3402,12 +3402,16 @@ R_API bool r_anal_function_set_signature(RAnal *anal, RAnalFunction *fcn, const 
 	bool ok = false;
 
 	R_RETURN_VAL_IF_FAIL (anal && fcn && anal->sdb_types && signature, false);
+	// A missing return type is not a declaration of void.
+	if (R_STR_ISEMPTY (signature->ret_type) || !strcmp (signature->ret_type, "?")) {
+		return false;
+	}
 	type_name = function_signature_type_name (anal, fcn);
 	if (R_STR_ISEMPTY (type_name)) {
 		free (type_name);
 		return false;
 	}
-	resolved_ret_type = R_STR_ISNOTEMPTY (signature->ret_type)? signature->ret_type: "void";
+	resolved_ret_type = signature->ret_type;
 	const char *callconv = R_STR_ISNOTEMPTY (signature->callconv)
 		? signature->callconv
 		: function_signature_callconv (anal, fcn, type_name);

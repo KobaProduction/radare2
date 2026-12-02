@@ -697,10 +697,22 @@ bool test_r_anal_function_get_signature_string_falls_back_to_vars(void) {
 
 	char *sig = r_anal_function_get_signature_string (f);
 	mu_assert_notnull (sig, "var fallback signature");
-	mu_assert_streq (sig, "void foo (int32_t arg_8h, int32_t arg_ch);", "signature must fall back to sorted arg vars");
+	mu_assert_streq (sig, "? foo (int32_t arg_8h, int32_t arg_ch);", "signature must fall back to sorted arg vars");
 	RAnalFunctionSignature *signature = r_anal_function_get_signature (f);
 	mu_assert_notnull (signature, "var fallback signature read");
 	mu_assert_eq ((int)r_list_length (signature->params), 2, "var fallback param count");
+	mu_assert_null (signature->ret_type, "no prototype must not imply void");
+	const ut64 types_epoch = r_anal_types_dirty_epoch (anal);
+	const ut64 function_epoch = r_anal_function_dirty_epoch (f);
+	mu_assert_false (r_anal_function_set_signature (anal, f, signature), "incomplete declaration cannot be applied");
+	mu_assert_eq (r_anal_types_dirty_epoch (anal), types_epoch, "no type mutation on rejection");
+	mu_assert_eq (r_anal_function_dirty_epoch (f), function_epoch, "no function mutation on rejection");
+	r_anal_function_signature_free (signature);
+	mu_assert_true (r_anal_str_to_fcn (anal, f, "void foo (int32_t arg_8h, int32_t arg_ch);"), "explicit void declaration");
+	signature = r_anal_function_get_signature (f);
+	mu_assert_notnull (signature, "declared signature");
+	mu_assert_streq (signature->ret_type, "void", "explicit void stays void");
+	mu_assert_streq (signature->signature, "void foo (int32_t arg_8h, int32_t arg_ch);", "explicit return type displayed");
 	r_anal_function_signature_free (signature);
 	free (sig);
 	r_anal_free (anal);
