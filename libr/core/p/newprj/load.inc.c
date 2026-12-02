@@ -1155,6 +1155,35 @@ static void rprj_vart_load(RPrjCursor *cur, int mode, ut64 next_entry) {
 	rprj_meta_load (cur, mode, next_entry, R_META_TYPE_VARTYPE);
 }
 
+static bool rprj_data_load(RPrjCursor *cur, int mode, ut64 next_entry) {
+	RBuffer *b = cur->b;
+	while (rprj_entry_has (b, next_entry, RPRJ_CMNT_SIZE)) {
+		R2ProjectComment data;
+		if (!rprj_cmnt_read (b, &data)) {
+			return false;
+		}
+		const char *text = data.text == UT32_MAX? NULL: rprj_st_get (cur->st, data.text);
+		R2ProjectAddr addr = { .mod = data.mod, .delta = data.delta };
+		ut64 va, end;
+		if ((data.text != UT32_MAX && !text) || !data.size || !rprj_mod_va (cur, &addr, &va)
+			|| va == UT64_MAX || r_add_overflow (va, data.size - 1, &end)) {
+			R_LOG_WARN ("Invalid data range record");
+			return false;
+		}
+		if (mode & R_CORE_NEWPRJ_MODE_LOG) {
+			r_strbuf_appendf (cur->out, "      0x%08" PFMT64x " %" PFMT64u "\n", va, data.size);
+		}
+		if (mode & R_CORE_NEWPRJ_MODE_SCRIPT) {
+			r_strbuf_appendf (cur->out, "'@0x%08" PFMT64x "'Cd %" PFMT64u "\n", va, data.size);
+		}
+		if ((mode & R_CORE_NEWPRJ_MODE_LOAD)
+			&& !r_meta_set (cur->core->anal, R_META_TYPE_DATA, va, data.size, text)) {
+			return false;
+		}
+	}
+	return r_buf_at (b) == next_entry;
+}
+
 static void rprj_fmt_load(RPrjCursor *cur, int mode, ut64 next_entry) {
 	RBuffer *b = cur->b;
 	while (rprj_entry_has (b, next_entry, RPRJ_CMNT_SIZE)) {
@@ -1780,7 +1809,7 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			r_strbuf_appendf (out, "'f entry%d.%s=0x%08"PFMT64x"\n", n, rprj_entry_type_tostring (entry.type), r_buf_at (b));
 		}
 		const ut64 next_entry = entry_at + entry.size;
-		if (checkpoint && !R_BETWEEN (0, entry.type, RPRJ_CHECKPOINT_STATE)) {
+		if (checkpoint && !R_BETWEEN (0, entry.type, RPRJ_DATA)) {
 			goto done;
 		}
 		switch (entry.type) {
@@ -1806,6 +1835,11 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			break;
 		case RPRJ_VART:
 			rprj_vart_load (&cur, mode, next_entry);
+			break;
+		case RPRJ_DATA:
+			if (!rprj_data_load (&cur, mode, next_entry)) {
+				goto done;
+			}
 			break;
 		case RPRJ_FMT:
 			if (checkpoint) {

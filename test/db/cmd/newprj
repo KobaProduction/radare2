@@ -1468,3 +1468,29 @@ EXPECT=<<EOF
   inline    false
 EOF
 RUN
+
+NAME=newprj data ranges retain sizes and rebase
+FILE=malloc://0x100
+CMDS=<<EOF
+mkdir .tmp
+rm .tmp/newprj-data-rebase.prj
+Cd 4 @ 0x20
+Cd 2 @ 0x40
+prj save .tmp/newprj-data-rebase.prj > /dev/null
+Cd-*
+prj load .tmp/newprj-data-rebase.prj > /dev/null
+Cd
+Cd-*
+o--
+o malloc://0x100 0x1000
+prj load .tmp/newprj-data-rebase.prj > /dev/null
+Cd
+rm .tmp/newprj-data-rebase.prj
+EOF
+EXPECT=<<EOF
+0x00000020 data Cd 4
+0x00000040 data Cd 2
+0x00001020 data Cd 4
+0x00001040 data Cd 2
+EOF
+RUN

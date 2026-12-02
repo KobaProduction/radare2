@@ -26,6 +26,7 @@ static const char *rprj_entry_type_tostring(int a) {
 	case RPRJ_TLNK: return "TypeLinks";
 	case RPRJ_FMT: return "Formats";
 	case RPRJ_GLOB: return "Globals";
+	case RPRJ_DATA: return "Data";
 	}
 	return "UNKNOWN";
 }

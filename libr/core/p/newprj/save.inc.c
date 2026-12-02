@@ -81,7 +81,7 @@ static void rprj_cmnt_write_one(RPrjCursor *cur, RIntervalNode *node, RAnalMetaI
 	R2ProjectAddr addr = rprj_mod_addr (cur, va);
 	const ut64 size = r_meta_node_size (node);
 	R2ProjectComment cmnt = {
-		.text = rprj_st_append (cur->st, mi->str),
+		.text = mi->str? rprj_st_append (cur->st, mi->str): UT32_MAX,
 		.mod = addr.mod,
 		.delta = addr.delta,
 		.size = size,
@@ -94,7 +94,7 @@ static void rprj_meta_write(RPrjCursor *cur, RAnalMetaType type) {
 	RAnalMetaItem *item;
 	r_interval_tree_foreach (&cur->core->anal->meta, it, item) {
 		RIntervalNode *node = r_interval_tree_iter_get (&it);
-		if (item->type == type && R_STR_ISNOTEMPTY (item->str)) {
+		if (item->type == type && (type == R_META_TYPE_DATA || R_STR_ISNOTEMPTY (item->str))) {
 			rprj_cmnt_write_one (cur, node, item);
 		}
 	}
@@ -106,6 +106,10 @@ static void rprj_cmnt_write(RPrjCursor *cur) {
 
 static void rprj_vart_write(RPrjCursor *cur) {
 	rprj_meta_write (cur, R_META_TYPE_VARTYPE);
+}
+
+static void rprj_data_write(RPrjCursor *cur) {
+	rprj_meta_write (cur, R_META_TYPE_DATA);
 }
 
 static void rprj_fmt_write(RPrjCursor *cur) {
@@ -571,6 +575,7 @@ static RBuffer *rprj_capture(RCore *core, bool checkpoint) {
 	rprj_write_entry (&cur, RPRJ_GLOB, rprj_global_write);
 	rprj_write_entry (&cur, RPRJ_CMNT, rprj_cmnt_write);
 	rprj_write_entry (&cur, RPRJ_VART, rprj_vart_write);
+	rprj_write_entry (&cur, RPRJ_DATA, rprj_data_write);
 	if (!checkpoint) {
 		rprj_write_entry (&cur, RPRJ_FMT, rprj_fmt_write);
 	}

@@ -33,18 +33,19 @@ R_API bool r_core_analysis_checkpoint_restore(RCore *core, RBuffer *buffer) {
 		| (1U << RPRJ_TLNK) | (1U << RPRJ_GLOB) | (1U << RPRJ_CMNT)
 		| (1U << RPRJ_VART) | (1U << RPRJ_HINT) | (1U << RPRJ_FUNC)
 		| (1U << RPRJ_XREF) | (1U << RPRJ_STRS) | (1U << RPRJ_CHECKPOINT_STATE);
+	const ut32 allowed = required | (1U << RPRJ_DATA);
 	while (r_buf_at (buffer) < size) {
 		const ut64 at = r_buf_at (buffer);
 		R2ProjectEntry entry;
 		if (!rprj_entry_read (buffer, &entry) || entry.type >= 32
-			|| !(required & (1U << entry.type)) || (seen & (1U << entry.type))
+			|| !(allowed & (1U << entry.type)) || (seen & (1U << entry.type))
 			|| entry.size < RPRJ_ENTRY_SIZE || entry.size > size - at) {
 			return false;
 		}
 		seen |= 1U << entry.type;
 		r_buf_seek (buffer, at + entry.size, SEEK_SET);
 	}
-	if (seen != required) {
+	if ((seen & required) != required) {
 		return false;
 	}
 	r_buf_seek (buffer, 0, SEEK_SET);
