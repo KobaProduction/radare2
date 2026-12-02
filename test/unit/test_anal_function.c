@@ -950,7 +950,44 @@ bool test_r_anal_function_switches_foreach(void) {
 	mu_end;
 }
 
+static bool test_r_anal_function_resize_instruction_offsets(void) {
+	RAnal *anal = r_anal_new ();
+	RAnalFunction *fcn = r_anal_create_function (anal, "resize", 0x1000, 0, NULL);
+	RAnalFunction *other = r_anal_create_function (anal, "shared", 0x2000, 0, NULL);
+	RAnalBlock *bb = r_anal_create_block (anal, 0x1000, 61);
+	RAnalBlock *tail = r_anal_create_block (anal, 0x1100, 4);
+	r_anal_function_add_block (fcn, bb);
+	r_anal_function_add_block (other, bb);
+	r_anal_function_add_block (fcn, tail);
+	mu_assert_true (r_anal_bb_set_offset (bb, 1, 3), "second instruction");
+	mu_assert_true (r_anal_bb_set_offset (bb, 2, 57), "last retained instruction");
+	mu_assert_true (r_anal_bb_set_offset (bb, 3, 60), "instruction outside new boundary");
+	bb->ninstr = 4;
+	tail->ninstr = 1;
+	fcn->ninstr = 5;
+	other->ninstr = 4;
+	fcn->meta.numcallrefs = 1;
+	other->meta.numcallrefs = 1;
+	bb->jump = 0x1100;
+
+	mu_assert_true (r_anal_function_resize (fcn, 58), "resize function");
+	mu_assert_eq (bb->size, 58, "new block size");
+	mu_assert_eq (bb->ninstr, 3, "discard instruction starts beyond boundary");
+	mu_assert_eq (r_anal_bb_offset_inst (bb, 2), 57, "retain in-range offset");
+	mu_assert_eq (r_anal_bb_offset_inst (bb, 3), UT16_MAX, "out-of-range instruction removed");
+	mu_assert_eq (fcn->ninstr, 3, "resized function instruction count");
+	mu_assert_eq (other->ninstr, 3, "shared owner instruction count");
+	mu_assert_eq (RVecAnalBlockPtr_length (&fcn->bbs), 1, "tail removed");
+	mu_assert_eq (bb->jump, UT64_MAX, "out-of-range jump removed");
+	mu_assert_eq (other->meta.numcallrefs, -1, "shared call count invalidated");
+	r_unref (tail);
+	r_unref (bb);
+	r_anal_free (anal);
+	mu_end;
+}
+
 int all_tests(void) {
+	mu_run_test (test_r_anal_function_resize_instruction_offsets);
 	mu_run_test (test_r_anal_function_relocate);
 	mu_run_test (test_r_anal_function_filtered_name_collision);
 	mu_run_test (test_r_anal_function_rename);

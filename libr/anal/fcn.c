@@ -277,6 +277,15 @@ R_API int r_anal_function_resize(RAnalFunction *fcn, int newsize) {
 		}
 		if (bb->addr + bb->size >= eof) {
 			r_anal_block_set_size (bb, eof - bb->addr);
+			while (bb->ninstr > 0 && r_anal_bb_offset_inst (bb, bb->ninstr - 1) >= bb->size) {
+				bb->ninstr--;
+			}
+			RAnalFunction *owner;
+			RListIter *it;
+			r_list_foreach (bb->fcns, it, owner) {
+				owner->ninstr = r_anal_function_instrcount (owner);
+				owner->meta.numcallrefs = -1;
+			}
 			r_anal_block_update_hash (bb);
 		}
 		if (bb->jump != UT64_MAX && bb->jump >= eof) {
@@ -287,6 +296,8 @@ R_API int r_anal_function_resize(RAnalFunction *fcn, int newsize) {
 		}
 		bb_idx++;
 	}
+	fcn->ninstr = r_anal_function_instrcount (fcn);
+	fcn->meta.numcallrefs = -1;
 	return true;
 }
 
