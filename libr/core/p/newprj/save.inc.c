@@ -541,8 +541,11 @@ static void rprj_write_entry(RPrjCursor *cur, ut32 type, RPrjEntryWriter fn) {
 	}
 }
 
-static bool r_core_newprj_save(RCore *core, const char *file) {
+static RBuffer *rprj_capture(RCore *core, bool checkpoint) {
 	RBuffer *b = r_buf_new ();
+	if (!b) {
+		return NULL;
+	}
 	rprj_header_write (b);
 	R2ProjectStringTable st = {0};
 	RPrjCursor cur = {
@@ -552,24 +555,53 @@ static bool r_core_newprj_save(RCore *core, const char *file) {
 	};
 	RVecPrjMod_init (&cur.mods);
 	cur.maps = rprj_maps_current (&cur);
-	rprj_write_entry (&cur, RPRJ_INFO, rprj_info_write_entry);
-	rprj_write_entry (&cur, RPRJ_MAPS, rprj_maps_write);
+	if (!checkpoint) {
+		rprj_write_entry (&cur, RPRJ_INFO, rprj_info_write_entry);
+	}
+	if (!checkpoint) {
+		rprj_write_entry (&cur, RPRJ_MAPS, rprj_maps_write);
+	}
 	rprj_write_entry (&cur, RPRJ_MODS, rprj_mods_write);
-	rprj_write_entry (&cur, RPRJ_EVAL, rprj_eval_write);
+	if (!checkpoint) {
+		rprj_write_entry (&cur, RPRJ_EVAL, rprj_eval_write);
+	}
 	rprj_write_entry (&cur, RPRJ_TYPE, rprj_type_write);
 	rprj_write_entry (&cur, RPRJ_FLAG, rprj_flag_write);
 	rprj_write_entry (&cur, RPRJ_TLNK, rprj_tlnk_write);
 	rprj_write_entry (&cur, RPRJ_GLOB, rprj_global_write);
 	rprj_write_entry (&cur, RPRJ_CMNT, rprj_cmnt_write);
 	rprj_write_entry (&cur, RPRJ_VART, rprj_vart_write);
-	rprj_write_entry (&cur, RPRJ_FMT, rprj_fmt_write);
+	if (!checkpoint) {
+		rprj_write_entry (&cur, RPRJ_FMT, rprj_fmt_write);
+	}
 	rprj_write_entry (&cur, RPRJ_HINT, rprj_hints_write);
 	rprj_write_entry (&cur, RPRJ_FUNC, rprj_function_write);
 	rprj_write_entry (&cur, RPRJ_XREF, rprj_xref_write);
-	rprj_write_entry (&cur, RPRJ_BRKP, rprj_breakpoint_write);
-	rprj_write_entry (&cur, RPRJ_SIGS, rprj_signal_write);
+	if (checkpoint) {
+		rprj_write_entry (&cur, RPRJ_CHECKPOINT_STATE, rprj_checkpoint_write);
+	}
+	if (!checkpoint) {
+		rprj_write_entry (&cur, RPRJ_BRKP, rprj_breakpoint_write);
+	}
+	if (!checkpoint) {
+		rprj_write_entry (&cur, RPRJ_SIGS, rprj_signal_write);
+	}
 	rprj_write_entry (&cur, RPRJ_STRS, rprj_strs_write_entry);
 	RVecPrjMap_free (cur.maps);
+	RVecPrjMod_fini (&cur.mods);
+	free (st.data);
+	if (cur.checkpoint_failed) {
+		r_unref (b);
+		return NULL;
+	}
+	return b;
+}
+
+static bool r_core_newprj_save(RCore *core, const char *file) {
+	RBuffer *b = rprj_capture (core, false);
+	if (!b) {
+		return false;
+	}
 	ut64 size;
 	const ut8 *data = r_buf_data (b, &size);
 	const bool ok = r_file_dump (file, data, size, false);
@@ -577,7 +609,5 @@ static bool r_core_newprj_save(RCore *core, const char *file) {
 		R_LOG_ERROR ("Cannot write file");
 	}
 	r_unref (b);
-	RVecPrjMod_fini (&cur.mods);
-	free (st.data);
 	return ok;
 }

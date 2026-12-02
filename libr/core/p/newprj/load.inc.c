@@ -315,7 +315,7 @@ static void rprj_flag_load(RPrjCursor *cur, int mode, ut64 next_entry) {
 			if (fe.comment) {
 				r_flag_item_set_comment (core->flags, fi, fe.comment);
 			}
-			if (R_STR_ISNOTEMPTY (fe.alias)) {
+			if (!(mode & R_CORE_NEWPRJ_MODE_CHECKPOINT) && R_STR_ISNOTEMPTY (fe.alias)) {
 				r_flag_item_set_alias (core->flags, fi, fe.alias);
 			}
 		}
@@ -1677,7 +1677,7 @@ static void rprj_restore_io_maps(RPrjCursor *cur) {
 	free (mapsbuf);
 }
 
-static void rprj_load_mods(RPrjCursor *cur, ut8 **out_buf) {
+static void rprj_load_mods(RPrjCursor *cur, ut8 **out_buf, bool rebase) {
 	ut32 modsize = 0;
 	*out_buf = rprj_find (cur->b, RPRJ_MODS, &modsize);
 	if (!*out_buf) {
@@ -1699,7 +1699,9 @@ static void rprj_load_mods(RPrjCursor *cur, ut8 **out_buf) {
 		*slot = mod;
 		n += RPRJ_MOD_SIZE;
 	}
-	rprj_mods_rebase (cur);
+	if (rebase) {
+		rprj_mods_rebase (cur);
+	}
 	r_unref (mods);
 }
 
@@ -1740,7 +1742,8 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 		R_LOG_ERROR ("Invalid string table (RPRJ_STRS) in project file");
 		goto done;
 	}
-	cur.run_cmds = (mode & (R_CORE_NEWPRJ_MODE_LOAD | R_CORE_NEWPRJ_MODE_CMD)) && rprj_cmds_approve (&cur);
+	const bool checkpoint = (mode & R_CORE_NEWPRJ_MODE_CHECKPOINT) != 0;
+	cur.run_cmds = !checkpoint && (mode & (R_CORE_NEWPRJ_MODE_LOAD | R_CORE_NEWPRJ_MODE_CMD)) && rprj_cmds_approve (&cur);
 	if (mode & R_CORE_NEWPRJ_MODE_RIO) {
 		if (core->dbg) {
 			r_bp_del_all (core->dbg->bp);
@@ -1752,7 +1755,7 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 		r_config_set (core->config, "prj.name", "");
 		rprj_restore_io_maps (&cur);
 	}
-	rprj_load_mods (&cur, &modsbuf);
+	rprj_load_mods (&cur, &modsbuf, !checkpoint);
 
 	R2ProjectEntry entry;
 	r_buf_seek (b, RPRJ_HEADER_SIZE, SEEK_SET);
@@ -1777,6 +1780,9 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			r_strbuf_appendf (out, "'f entry%d.%s=0x%08"PFMT64x"\n", n, rprj_entry_type_tostring (entry.type), r_buf_at (b));
 		}
 		const ut64 next_entry = entry_at + entry.size;
+		if (checkpoint && !R_BETWEEN (0, entry.type, RPRJ_CHECKPOINT_STATE)) {
+			goto done;
+		}
 		switch (entry.type) {
 		case RPRJ_STRS:
 			if (mode & R_CORE_NEWPRJ_MODE_LOG) {
@@ -1787,6 +1793,9 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 		case RPRJ_MAPS:
 			break;
 		case RPRJ_CMDS:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_cmds_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_INFO:
@@ -1799,6 +1808,9 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			rprj_vart_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_FMT:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_fmt_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_TYPE:
@@ -1814,6 +1826,9 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			rprj_flag_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_EVAL:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_eval_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_XREF:
@@ -1826,9 +1841,20 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			rprj_hint_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_BRKP:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_breakpoint_load (&cur, mode, next_entry);
 			break;
+		case RPRJ_CHECKPOINT_STATE:
+			if (checkpoint && !rprj_checkpoint_load (&cur, next_entry)) {
+				goto done;
+			}
+			break;
 		case RPRJ_SIGS:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_signal_load (&cur, mode, next_entry);
 			break;
 		}

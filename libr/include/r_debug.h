@@ -667,6 +667,8 @@ R_API bool r_debug_trace_ins_after(RDebug *dbg);
 R_API RDebugSession *r_debug_session_new(void);
 R_API void r_debug_session_free(RDebugSession *session);
 
+/* Capture an owned snapshot without registering it in dbg->snaps. */
+R_IPI RDebugSnap *r_debug_snap_capture(RDebug *dbg, RDebugMap *map);
 R_API RDebugSnap *r_debug_snap_map(RDebug *dbg, RDebugMap *map);
 R_API bool r_debug_snap_contains(RDebugSnap *snap, ut64 addr);
 R_API ut8 *r_debug_snap_get_hash(RDebug *dbg, RDebugSnap *snap, int *size);

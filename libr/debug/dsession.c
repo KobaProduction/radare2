@@ -136,7 +136,7 @@ R_API ut64 r_debug_add_checkpoint_branch(RDebug *dbg, ut64 parent_id, const char
 	// Save current memory maps
 	checkpoint.snaps = r_list_newf ((RListFree)r_debug_snap_free);
 	if (!checkpoint.snaps) {
-		free (checkpoint.label);
+		r_debug_checkpoint_fini_vec (&checkpoint);
 		return 0;
 	}
 	RListIter *iter;
@@ -144,7 +144,7 @@ R_API ut64 r_debug_add_checkpoint_branch(RDebug *dbg, ut64 parent_id, const char
 	r_debug_map_sync (dbg);
 	r_list_foreach (dbg->maps, iter, map) {
 		if ((map->perm & R_PERM_RW) == R_PERM_RW) {
-			RDebugSnap *snap = r_debug_snap_map (dbg, map);
+			RDebugSnap *snap = r_debug_snap_capture (dbg, map);
 			if (snap) {
 				r_list_append (checkpoint.snaps, snap);
 			}
@@ -327,6 +327,9 @@ R_API bool r_debug_session_restore(RDebug *dbg, ut64 checkpoint_id) {
 	dbg->session->cur_chkpt = chkpt;
 	dbg->session->current_checkpoint_id = checkpoint_id;
 	dbg->session->linear_history_valid = false;
+	/* A restored checkpoint starts a live branch, not linear playback.
+	 * Keep the append counter at the end of the recorded history. */
+	dbg->session->cnum = dbg->session->maxcnum;
 	restore_checkpoint_snapshot (dbg, chkpt);
 	return true;
 }
@@ -388,7 +391,7 @@ R_API R_OWNED char *r_debug_session_list_memory(RDebug *dbg) {
 	RStrBuf *sb = r_strbuf_new ("");
 	r_list_foreach (dbg->maps, iter, map) {
 		if ((map->perm & R_PERM_RW) == R_PERM_RW) {
-			RDebugSnap *snap = r_debug_snap_map (dbg, map);
+			RDebugSnap *snap = r_debug_snap_capture (dbg, map);
 			if (!snap) {
 				break;
 			}
@@ -402,7 +405,7 @@ R_API R_OWNED char *r_debug_session_list_memory(RDebug *dbg) {
 				}
 				free (hash);
 			}
-		// 	r_debug_snap_free (snap);
+			r_debug_snap_free (snap);
 		}
 	}
 	return r_strbuf_drain (sb);

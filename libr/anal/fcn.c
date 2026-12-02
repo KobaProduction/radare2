@@ -3433,6 +3433,19 @@ R_API int r_anal_str_to_fcn(RAnal *a, RAnalFunction *f, const char *sig) {
 	char *out = r_anal_cparse (a, sig, &error_msg);
 	if (out) {
 		r_anal_save_parsed_type (a, out);
+		/* An explicit signature of a renamed function must supersede its
+		 * imported address signature, without erasing the original DWARF type. */
+		char *linked = function_signature_address_type_name (a->sdb_types, f->addr);
+		if (linked && strcmp (linked, f->name)) {
+			Sdb *parsed = sdb_new0 ();
+			if (parsed) {
+				if (sdb_query_lines (parsed, out) && r_type_func_prototype_exist (parsed, f->name)) {
+					r_anal_types_set_link (a, f->name, f->addr);
+				}
+				sdb_free (parsed);
+			}
+		}
+		free (linked);
 		RAnalFunctionSignature *signature = r_anal_function_get_signature (f);
 		if (signature) {
 			function_signature_sync (f, signature);

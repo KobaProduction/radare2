@@ -27,6 +27,7 @@ enum {
 	RPRJ_TLNK,
 	RPRJ_FMT,
 	RPRJ_GLOB,
+	RPRJ_CHECKPOINT_STATE,
 	RPRJ_MAGIC = 0x4a525052,
 };
 
@@ -77,7 +78,8 @@ enum {
 	R_CORE_NEWPRJ_MODE_CMD = 4,
 	R_CORE_NEWPRJ_MODE_SCRIPT = 8,
 	R_CORE_NEWPRJ_MODE_DIFF = 16,
-	R_CORE_NEWPRJ_MODE_RIO = 32
+	R_CORE_NEWPRJ_MODE_RIO = 32,
+	R_CORE_NEWPRJ_MODE_CHECKPOINT = 64
 };
 
 typedef struct {
@@ -239,6 +241,7 @@ typedef struct {
 	RVecPrjMod mods;
 	RVecPrjMap *maps;
 	bool run_cmds;
+	bool checkpoint_failed;
 } RPrjCursor;
 
 typedef struct {
