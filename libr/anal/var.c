@@ -1458,7 +1458,23 @@ static void extract_arg_at(RAnal *anal, RAnalFunction *fcn, RAnalOp *op, const c
 		}
 		const char *deftype = int_type (inferred_var_size (access_size, var_size));
 		r_strf_var (autoname, 32, "arg_%" PFMT64x "h", R_ABS (anal->opt.varname_stack? frame_off: ptr));
-		if (!deftype || strcmp (var->type, deftype) || strcmp (var->name, autoname)) {
+		if (!deftype || strcmp (var->name, autoname)) {
+			return;
+		}
+		if (strcmp (var->type, deftype)) {
+			// A later wider access to the same inferred argument slot must
+			// not depend on the order in which the branches were visited.
+			const ut64 old_size = r_anal_type_bitsize (anal, var->type) / 8;
+			const char *old_default = old_size <= INT_MAX? int_type (old_size): NULL;
+			const char *wider = int_type (access_size);
+			if (!addr_taken && rw == R_PERM_R && wider && access_size <= var_size
+					&& old_default && !strcmp (var->type, old_default) && old_size < access_size) {
+				char *signature = r_type_func_key (anal->sdb_types, fcn->name);
+				if (!signature) {
+					r_anal_var_set_type (anal, var, wider);
+				}
+				free (signature);
+			}
 			return;
 		}
 	}
