@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!system-packages.txt
+!native-patches/
+!native-patches/**
+!tests/
+!tests/Cargo.toml
+!tests/Cargo.lock
+!tests/src/
+!tests/src/**

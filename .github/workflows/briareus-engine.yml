@@ -1,0 +1,70 @@
+name: Briareus engine release
+
+on:
+  push:
+    branches: [briareus]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: briareus-engine-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'KobaProduction/radare2' && github.ref == 'refs/heads/briareus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: briareus-engine-${{ github.sha }}
+      ARCHIVE: radare2-briareus-linux-amd64-bookworm.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check immutable release destination
+        id: existing
+        run: |
+          set -eu
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ARCHIVE" --pattern "$ARCHIVE.sha256" --dir /tmp/existing-engine
+            (cd /tmp/existing-engine && sha256sum --check "$ARCHIVE.sha256")
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and verify native engine and plugins
+        if: steps.existing.outputs.exists != 'true'
+        run: |
+          set -eu
+          test "$(uname -m)" = x86_64
+          jobs=$(nproc)
+          if [ "$jobs" -gt 12 ]; then jobs=12; fi
+          echo "Native engine parallelism: $jobs"
+          docker build --progress=plain --build-arg R2_ENGINE_REVISION="$GITHUB_SHA" --build-arg ENGINE_BUILD_JOBS="$jobs" -t briareus-radare2-engine:release dist/briareus-engine
+      - name: Package verified runtime
+        if: steps.existing.outputs.exists != 'true'
+        run: |
+          set -eu
+          image=briareus-radare2-engine:release
+          docker run --rm "$image" -v
+          docker run --rm --entrypoint /bin/sh "$image" -ec 'test -x /usr/local/bin/r2mcp; test -x /usr/local/bin/r2mcp-svc; ! command -v cc; ! command -v python3; ! command -v cargo; ! command -v git'
+          mkdir -p "$RUNNER_TEMP/engine-runtime" "$RUNNER_TEMP/engine-release"
+          cid=$(docker create "$image")
+          trap 'docker rm "$cid" >/dev/null' EXIT
+          docker cp "$cid:/usr/local/." "$RUNNER_TEMP/engine-runtime/"
+          grep -Fx "radare2 KobaProduction/radare2 $GITHUB_SHA" "$RUNNER_TEMP/engine-runtime/share/licenses/radare2-package-revisions.txt"
+          cd "$RUNNER_TEMP/engine-release"
+          tar --sort=name --numeric-owner --owner=0 --group=0 -czf "$ARCHIVE" -C "$RUNNER_TEMP/engine-runtime" .
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          cat "$ARCHIVE.sha256"
+      - name: Publish immutable engine bundle
+        if: steps.existing.outputs.exists != 'true'
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/engine-release"
+          sha256sum --check "$ARCHIVE.sha256"
+          gh release create "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Briareus native engine $GITHUB_SHA" --notes "Verified Bookworm amd64 radare2, r2mcp, r2ghidra and r2dec runtime. Source $GITHUB_SHA. All native engine contracts passed." --prerelease --latest=false
