@@ -74,7 +74,7 @@ EXPECT=<<EOF
 0x00000000 0x00000004 00:0000 4 j 0x00000010 f 0x00000004
 0x00000010 0x00000014 00:0000 4 j 0x00000000
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000000 (int64_t arg1) {
+? fcn.00000000 (int64_t arg1) {
     loc_0x00000000:
         // CODE XREF from fcn.00000000 @ 0x12(x)
         v = edi & edi // arg1
@@ -129,7 +129,7 @@ pdc @ 0
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.0 (void) {
+? fcn.0 (void) {
         
     while (v) {
         v = edi & edi
@@ -216,7 +216,7 @@ EXPECT=<<EOF
 0x00000010 0x00000012 00:0000 2 j 0x00000004
 0x00000020 0x00000021 00:0000 1
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000000 (int64_t arg1) {
+? fcn.00000000 (int64_t arg1) {
         v = edi & edi // arg1
         if (v) goto loc_0x10 // unlikely
         goto loc_0x00000004;
@@ -256,7 +256,7 @@ EXPECT=<<EOF
 0x00000004 func=0x4 func=0x0 size=5
 0x00000010 jump=0x00000000 func=0x0 size=4
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000000 (int64_t arg1) {
+? fcn.00000000 (int64_t arg1) {
     loc_0x00000000:
         // CODE XREF from fcn.00000000 @ 0x12(x)
         v = edi & edi // arg1
@@ -273,7 +273,7 @@ void fcn.00000000 (int64_t arg1) {
 }
 
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000004 (void) {
+? fcn.00000004 (void) {
         eax = 0
         eax++
         return
@@ -487,7 +487,7 @@ EXPECT=<<EOF
 |           0x00402074      6a00           push 0
 \           0x00402076      ff1584304000   call dword [ExitProcess]    ; 0x403084 ; VOID ExitProcess(UINT uExitCode)
 // callconv: eax cdecl (stack);
-void entry0 (void) {
+? entry0 (void) {
     si = 3
     fcn.00402000 ()
     do {
@@ -520,7 +520,7 @@ void entry0 (void) {
 }
 
  0x0040200f | // callconv: eax cdecl (stack);
- 0x0040200f | void entry0 (void) {
+ 0x0040200f | ? entry0 (void) {
  0x0040200f |     si = 3
  0x00402013 |     fcn.00402000 ()
  0x00402018 |     do {
@@ -568,7 +568,7 @@ pdc~strcoll
 EOF
 EXPECT=<<EOF
 // callconv: x0 arm64 (x0, x1, x2, x3, x4, x5, x6, x7, stack);
-void sym.func.100003a54 (int64_t arg1, int64_t arg2) {
+? sym.func.100003a54 (int64_t arg1, int64_t arg2) {
     x8 = [x0 + 0x60] // arg1
     x8 = [x8 + 0x60]
     x9 = [x1 + 0x60] // arg2
@@ -646,7 +646,7 @@ pdco
 EOF
 EXPECT=<<EOF
  0x100003a54 | // callconv: x0 arm64 (x0, x1, x2, x3, x4, x5, x6, x7, stack);
- 0x100003a54 | void sym.func.100003a54 (int64_t arg1, int64_t arg2) {
+ 0x100003a54 | ? sym.func.100003a54 (int64_t arg1, int64_t arg2) {
  0x100003a54 |     x8 = [x0 + 0x60] // arg1
  0x100003a58 |     x8 = [x8 + 0x60]
  0x100003a5c |     x9 = [x1 + 0x60] // arg2
@@ -682,7 +682,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (int64_t arg1) {
+? fcn.00000000 (int64_t arg1) {
     cr0 = (r3 == 0) // arg1
     if (!(cr0 & FLG_EQ)) {
         r3 = 1        // "#"
@@ -712,7 +712,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREF from fcn.00000000 @ 0x4(x)
     r3 = [obj.myglobal]
     return
@@ -739,7 +739,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     r3 = "hello"
     return
 }
@@ -762,7 +762,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (int64_t arg1) {
+? fcn.00000000 (int64_t arg1) {
     [obj.myglobal] = r5
     return
 }
@@ -785,7 +785,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREF from fcn.00000000 @ 0x4(x)
     r9 = r2 + (0 << 16)
     r3 = [obj.myglobal]
@@ -810,7 +810,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREF from fcn.00000000 @ 0x4(x)
     r9 = r2 + (0 << 16)
     r3 = [r9 - 0x7ff8] // 0x8008
@@ -835,7 +835,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREF from fcn.00000000 @ 0x4(x)
     r3 = [obj.myglobal]
     r9 = 0
@@ -861,7 +861,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREFS from fcn.00000000 @ 0x4(x), 0x8(x)
     r3 = [obj.first]
     r4 = [obj.second]
@@ -886,7 +886,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREF from fcn.00000000 @ 0x4(x)
     r9 = [obj.myglobal]
     return
@@ -910,7 +910,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     // ICOD XREF from fcn.00000000 @ 0x4(x)
     r3 = [obj.myglobal]
     r4 = r19 + r19
@@ -935,7 +935,7 @@ pdco
 EOF
 EXPECT=<<EOF
  0x00000000 | // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
- 0x00000000 | void fcn.00000000 (void) {
+ 0x00000000 | ? fcn.00000000 (void) {
  0x00000000 |     // ICOD XREF from fcn.00000000 @ 0x4(x)
  0x00000004 |     r3 = [obj.myglobal]
  0x00000008 |     return
@@ -958,7 +958,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (int64_t arg1) {
+? fcn.00000000 (int64_t arg1) {
         cr0 = (r3 == 0) // arg1
         if (cr0 & FLG_EQ) goto 0x10 // likely
         return r3;
@@ -1001,7 +1001,7 @@ af
 pdc*
 EOF
 EXPECT=<<EOF
-'@0x00000000'CCu base64:dm9pZCBmY24uMDAwMDAwMDAgKHZvaWQpIHsKZWF4ID0gMA==
+'@0x00000000'CCu base64:PyBmY24uMDAwMDAwMDAgKHZvaWQpIHsKZWF4ID0gMA==
 '@0x00000002'CCu base64:cmV0dXJuIGVheA==
 EOF
 RUN
@@ -1017,7 +1017,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: v0 n32 (a0, a1, a2, a3, a4, a5, a6, a7, stack);
-void fcn.00000000 (int32_t arg1, int32_t arg2, int32_t arg3) {
+? fcn.00000000 (int32_t arg1, int32_t arg2, int32_t arg3) {
     v0 = a0 + a1  // arg2
     v0 += a2      // arg3
     ret
@@ -1038,7 +1038,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: v0 n32 (a0, a1, a2, a3, a4, a5, a6, a7, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     a0 = [obj.myglobal]
     ret
 }
@@ -1163,7 +1163,7 @@ pdc && ?e decompile-ok
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     return
 }
 
@@ -1315,8 +1315,8 @@ pdcj~{annotations[0]}
 pdcj~{annotations[1]}
 EOF
 EXPECT=<<EOF
-{"start":57,"end":112,"offset":134513504,"type":"offset"}
-{"start":117,"end":129,"offset":134513506,"type":"offset"}
+{"start":54,"end":109,"offset":134513504,"type":"offset"}
+{"start":114,"end":126,"offset":134513506,"type":"offset"}
 EOF
 RUN
 
@@ -1332,9 +1332,9 @@ pdcj~{annotations[11]}
 pdcj~{annotations[12]}
 EOF
 EXPECT=<<EOF
-{"start":514,"end":538,"offset":4294982284,"type":"offset"}
-{"start":538,"end":585,"offset":4294982252,"type":"offset"}
-{"start":585,"end":633,"offset":4294982264,"type":"offset"}
+{"start":511,"end":535,"offset":4294982284,"type":"offset"}
+{"start":535,"end":582,"offset":4294982252,"type":"offset"}
+{"start":582,"end":630,"offset":4294982264,"type":"offset"}
 EOF
 RUN
 
@@ -1350,7 +1350,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
         eax = 0
         return eax
         eax = 1
@@ -1373,7 +1373,7 @@ pdca
 EOF
 EXPECT=<<EOF
  0x00000000 |                                | // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
- 0x00000000 |                                | void fcn.00000000 (void) {
+ 0x00000000 |                                | ? fcn.00000000 (void) {
  0x00000000 | xor eax, eax                   |         eax = 0
  0x00000002 | ret                            |         return eax
  0x00000004 | mov eax, 1                     | eax = 1
@@ -1395,7 +1395,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: r3 ppc-64 (r3, r4, r5, r6, r7, r8, r9, r10, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     if (f0 >= 0.0) f1 = f0; else f1 = f2
     return
 }
@@ -1648,7 +1648,7 @@ pdc @ 0
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.caller (void) {
+? fcn.caller (void) {
     eax = 1
     goto fcn.00000010;
 }
@@ -1672,7 +1672,7 @@ CC
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void fcn.00000000 (void) {
+? fcn.00000000 (void) {
     eax = 5
     hlt
     return rax;
@@ -1684,7 +1684,7 @@ void fcn.00000000 (void) {
  0x00000005 |                                |     return rax;
  0x00000005 |                                | }
 5
-0x00000000 CCu "void fcn.00000000 (void) {\neax = 5"
+0x00000000 CCu "? fcn.00000000 (void) {\neax = 5"
 0x00000005 CCu "hlt\nreturn rax;"
 EOF
 RUN
@@ -1771,7 +1771,7 @@ EXPECT=<<EOF
  0x0000000c | mov eax, 2                     |         eax = 2
  0x00000003 |                                |     }
  0x00000011 |                                | }
-'@0x00000000'CCu base64:dm9pZCBmY24uMDAwMDAwMDAgKGludDY0X3QgYXJnMSkgewp2ID0gZWRpIC0gMSAgIC8vIGFyZzE=
+'@0x00000000'CCu base64:PyBmY24uMDAwMDAwMDAgKGludDY0X3QgYXJnMSkgewp2ID0gZWRpIC0gMSAgIC8vIGFyZzE=
 '@0x00000003'CCu base64:aWYgKCEoZWRpIC0gMSkpIHsKfSBlbHNlIHsKfQ==
 '@0x00000005'CCu base64:ZWF4ID0gMQ==
 '@0x0000000c'CCu base64:ZWF4ID0gMg==
@@ -1805,7 +1805,7 @@ EXPECT=<<EOF
  0x0000000b | je 0x14                        |         if (edi != 9) {
  0x00000012 | jmp fcn.00000000               |             continue;
  0x0000000b |                                |             goto loc_0x00000014;
-0x00000000 CCu "void fcn.00000000 (int64_t arg1) {\nwhile (true) {\n// CODE XREF from fcn.00000000 @ 0x12(x)\nedi += 1      // arg1\n}"
+0x00000000 CCu "? fcn.00000000 (int64_t arg1) {\nwhile (true) {\n// CODE XREF from fcn.00000000 @ 0x12(x)\nedi += 1      // arg1\n}"
 0x00000003 CCu "v = edi - 5   // arg1"
 0x00000006 CCu "if (edi >= 5) {\nbreak;\n}"
 0x00000008 CCu "v = edi - 9   // arg1"
@@ -1907,7 +1907,7 @@ af @ 0
 pdc*
 EOF
 EXPECT=<<EOF
-'@0x00000000'CCu base64:dm9pZCBmY24uMDAwMDAwMDAgKGludDY0X3QgYXJnMSkgew==
+'@0x00000000'CCu base64:PyBmY24uMDAwMDAwMDAgKGludDY0X3QgYXJnMSkgew==
 '@0x00000000'CCu base64:bG9jXzB4MDAwMDAwMDA6
 '@0x00000000'CCu base64:Ly8gQ09ERSBYUkVGIGZyb20gZmNuLjAwMDAwMDAwIEAgMHgxMih4KQ==
 '@0x00000000'CCu base64:ZWRpICs9IDEgICAgICAvLyBhcmcx
@@ -2259,7 +2259,7 @@ pdc
 EOF
 EXPECT=<<EOF
 // callconv: x0 arm64 (x0, x1, x2, x3, x4, x5, x6, x7, stack);
-void wrapper (void) {
+? wrapper (void) {
     if (!x0) {
         goto helper;
     }
@@ -2623,7 +2623,7 @@ pdc @ 0
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void use_after_call (int64_t arg1, int64_t arg2) {
+? use_after_call (int64_t arg1, int64_t arg2) {
     0x40 ()       // leaf
     eax = rdi + rdi*2 // arg1
     eax += esi    // arg2
@@ -2642,7 +2642,7 @@ pdc @ sym.use_after_call
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void sym.use_after_call (int64_t arg1, int64_t arg2) {
+? sym.use_after_call (int64_t arg1, int64_t arg2) {
     // CALL XREF from main @ 0x1073(x)
     sym.func1 ()
     eax = rdi + rdi*2 // arg1
@@ -2717,19 +2717,19 @@ e cmd.pdc
 pdc~routed,entry0
 EOF
 EXPECT=<<EOF
-void entry0 (int64_t arg1) {
+? entry0 (int64_t arg1) {
       "offset": 23268,
 1
 2
-void entry0 (int64_t arg1) {
-void entry0 (int64_t arg1) {
+? entry0 (int64_t arg1) {
+? entry0 (int64_t arg1) {
       "offset": 23268,
 | pd:cj  in json format for codemeta annotations (used by frontends like iaito)
- 0x00005ae0 | void entry0 (int64_t arg1) {
+ 0x00005ae0 | ? entry0 (int64_t arg1) {
       "offset": 23268,
 pdcj
 routed
-void entry0 (int64_t arg1) {
+? entry0 (int64_t arg1) {
 EOF
 EXPECT_ERR=<<EOF
 ERROR: Unknown subcommand

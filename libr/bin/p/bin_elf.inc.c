@@ -2285,34 +2285,59 @@ static RVecRBinReloc *patch_relocs(RBinFile *bf) {
 	if (!eo->g_reloc_num) {
 		return NULL;
 	}
+	Sdb *layout = sdb_ns (bf->sdb, "elf.relocs.layout", 0);
+	const bool replay = layout && sdb_bool_get (layout, "restore", NULL);
 	RIOBank *bank = b->iob.bank_get (io, io->bank);
-	RListIter *iter;
-	RIOMapRef *mapref;
-	RIOMap *g = NULL;
-	ut64 offset = 0;
-	r_list_foreach (bank->maprefs, iter, mapref) {
-		RIOMap *map = b->iob.map_get (io, mapref->id);
-		if (r_io_map_from (map) > offset) {
-			offset = r_io_map_from (map);
-			g = map;
-		}
-	}
-	if (!g) {
+	if (!bank) {
 		return NULL;
 	}
-	ut64 n_vaddr = g->itv.addr + g->itv.size;
-	// the loader put the slot area below its NOBITS block; 0 without shdr
-	if (eo->ehdr.e_type == ET_REL && eo->etrel_slots) {
-		n_vaddr = elf_io_addr (bf, eo, eo->baddr + eo->etrel_slots);
-	}
-	// branch and lo12 relocs cannot encode a misaligned import slot address
 	const ut64 slot_align = (eo->ehdr.e_type == ET_REL && (eo->ehdr.e_machine == EM_PPC64
 			|| eo->ehdr.e_machine == EM_PPC || eo->ehdr.e_machine == EM_AARCH64
 			|| eo->ehdr.e_machine == EM_ARM || eo->ehdr.e_machine == EM_BPF))? cdsz: 1;
-	if (r_add_overflow (n_vaddr, slot_align - 1, &n_vaddr)) {
-		return NULL;
+	ut64 n_vaddr;
+	ut64 saved_size = 0;
+	ut64 saved_budget = 0;
+	ut64 limit;
+	if (replay) {
+		n_vaddr = sdb_num_get (layout, "base", NULL);
+		saved_size = sdb_num_get (layout, "size", NULL);
+		saved_budget = sdb_num_get (layout, "budget", NULL);
+		if (saved_budget > GOTR2_GROWTH_MAX || n_vaddr % slot_align
+				|| r_add_overflow (n_vaddr, saved_size, &limit)) {
+			return NULL;
+		}
+		if (saved_size) {
+			RIOMap *map = b->iob.map_get_at (io, n_vaddr);
+			if (!map || !map->name || strcmp (map->name, ".got.r2")
+					|| r_io_map_from (map) != n_vaddr || r_io_map_size (map) != saved_size) {
+				R_LOG_ERROR ("Cannot restore the saved .got.r2 map");
+				return NULL;
+			}
+		}
+	} else {
+		RListIter *iter;
+		RIOMapRef *mapref;
+		RIOMap *g = NULL;
+		ut64 offset = 0;
+		r_list_foreach (bank->maprefs, iter, mapref) {
+			RIOMap *map = b->iob.map_get (io, mapref->id);
+			if (map && r_io_map_from (map) > offset) {
+				offset = r_io_map_from (map);
+				g = map;
+			}
+		}
+		if (!g || r_add_overflow (g->itv.addr, g->itv.size, &n_vaddr)) {
+			return NULL;
+		}
+		if (eo->ehdr.e_type == ET_REL && eo->etrel_slots) {
+			n_vaddr = elf_io_addr (bf, eo, eo->baddr + eo->etrel_slots);
+		}
+		if (r_add_overflow (n_vaddr, slot_align - 1, &n_vaddr)) {
+			return NULL;
+		}
+		n_vaddr -= n_vaddr % slot_align;
+		limit = slot_limit (b, bank, n_vaddr);
 	}
-	n_vaddr -= n_vaddr % slot_align;
 	const RVecRBinElfReloc *relocs = Elf_(load_relocs) (eo);
 	if (!relocs) {
 		return NULL;
@@ -2368,9 +2393,9 @@ static RVecRBinReloc *patch_relocs(RBinFile *bf) {
 			ht_uu_update (side, reloc->sym, mag);
 		}
 	}
-	const ut64 limit = slot_limit (b, bank, n_vaddr);
-	// addend padding leaves room for one pointer per pending slot; all extra bytes share this budget
-	ut64 budget = GOTR2_GROWTH_MAX;
+	// The upstream budget bounds padding; the hard map limit bounds all slots.
+	const ut64 initial_budget = replay? saved_budget: GOTR2_GROWTH_MAX;
+	ut64 budget = initial_budget;
 	ut64 vaddr = n_vaddr;
 	ut64 toc_base = UT64_MAX;
 	const ut64 arm_arch = (eo->ehdr.e_machine == EM_ARM)? arm_cpu_attrs (eo).arch: 0;
@@ -2523,17 +2548,36 @@ static RVecRBinReloc *patch_relocs(RBinFile *bf) {
 	ht_uu_free (lead_by_sym);
 	ht_uu_free (tail_by_sym);
 	ht_uu_free (slot_flags);
-	if (vaddr > n_vaddr) {
-		char *muri = r_str_newf ("malloc://%" PFMT64u, vaddr - n_vaddr);
-		if (muri && b->iob.open_at (io, muri, R_PERM_R, 0664, n_vaddr)) {
-			RIOMap *gotr2map = b->iob.map_get_at (io, n_vaddr);
-			if (gotr2map) {
-				gotr2map->name = strdup (".got.r2");
-			}
-			GotEntryWriter w = { &b->iob, relocs_by_sym, eo->endian, (int)cdsz };
-			ht_uu_foreach (got_by_sym, write_got_entry, &w);
+	if (replay) {
+		if (vaddr < n_vaddr || vaddr - n_vaddr != saved_size) {
+			R_LOG_ERROR ("Restored .got.r2 layout differs from the saved layout");
+			ht_uu_free (relocs_by_sym);
+			ht_uu_free (got_by_sym);
+			RVecRBinReloc_free (ret);
+			return NULL;
 		}
-		free (muri);
+		GotEntryWriter w = { &b->iob, relocs_by_sym, eo->endian, (int)cdsz };
+		ht_uu_foreach (got_by_sym, write_got_entry, &w);
+	} else {
+		if (vaddr > n_vaddr) {
+			char *muri = r_str_newf ("malloc://%" PFMT64u, vaddr - n_vaddr);
+			if (muri && b->iob.open_at (io, muri, R_PERM_R, 0664, n_vaddr)) {
+				RIOMap *gotr2map = b->iob.map_get_at (io, n_vaddr);
+				if (gotr2map) {
+					free (gotr2map->name);
+					gotr2map->name = strdup (".got.r2");
+				}
+				GotEntryWriter w = { &b->iob, relocs_by_sym, eo->endian, (int)cdsz };
+				ht_uu_foreach (got_by_sym, write_got_entry, &w);
+			}
+			free (muri);
+		}
+		layout = sdb_ns (bf->sdb, "elf.relocs.layout", 1);
+		if (layout) {
+			sdb_num_set (layout, "base", n_vaddr, 0);
+			sdb_num_set (layout, "size", vaddr - n_vaddr, 0);
+			sdb_num_set (layout, "budget", initial_budget, 0);
+		}
 	}
 	ht_uu_free (relocs_by_sym);
 	ht_uu_free (got_by_sym);

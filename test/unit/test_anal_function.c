@@ -827,10 +827,31 @@ bool test_r_anal_function_get_signature_string_falls_back_to_vars(void) {
 
 	char *sig = r_anal_function_get_signature_string (f);
 	mu_assert_notnull (sig, "var fallback signature");
-	mu_assert_streq (sig, "void foo (int32_t arg_8h, int32_t arg_ch);", "signature must fall back to sorted arg vars");
+	mu_assert_streq (sig, "? foo (int32_t arg_8h, int32_t arg_ch);", "signature must fall back to sorted arg vars");
 	RAnalFunctionSignature *signature = r_anal_function_get_signature (f);
 	mu_assert_notnull (signature, "var fallback signature read");
 	mu_assert_eq ((int)r_list_length (signature->params), 2, "var fallback param count");
+	mu_assert_null (signature->ret_type, "no prototype must not imply void");
+	char *types_before = sdb_querys (anal->sdb_types, NULL, 0, "*");
+	const ut32 attrs_before = f->attrs;
+	const char *cc_before = f->callconv;
+	mu_assert_false (r_anal_function_set_signature (anal, f, signature), "incomplete declaration cannot be applied");
+	char *types_after = sdb_querys (anal->sdb_types, NULL, 0, "*");
+	mu_assert_eq (!types_before, !types_after, "type database presence unchanged");
+	if (types_before) {
+		mu_assert_streq (types_after, types_before, "no type mutation on rejection");
+	}
+	free (types_before);
+	free (types_after);
+	mu_assert_eq (f->attrs, attrs_before, "function attributes unchanged");
+	mu_assert_ptreq (f->callconv, cc_before, "calling convention unchanged");
+	mu_assert_streq_free (r_anal_function_get_signature_string (f), sig, "signature unchanged on rejection");
+	r_anal_function_signature_free (signature);
+	mu_assert_true (r_anal_str_to_fcn (anal, f, "void foo (int32_t arg_8h, int32_t arg_ch);"), "explicit void declaration");
+	signature = r_anal_function_get_signature (f);
+	mu_assert_notnull (signature, "declared signature");
+	mu_assert_streq (signature->ret_type, "void", "explicit void stays void");
+	mu_assert_streq (signature->signature, "void foo (int32_t arg_8h, int32_t arg_ch);", "explicit return type displayed");
 	r_anal_function_signature_free (signature);
 	free (sig);
 	r_anal_free (anal);
@@ -1122,7 +1143,44 @@ static bool test_r_anal_function_method_attr(void) {
 	mu_end;
 }
 
+static bool test_r_anal_function_resize_instruction_offsets(void) {
+	RAnal *anal = r_anal_new ();
+	RAnalFunction *fcn = r_anal_create_function (anal, "resize", 0x1000, 0, NULL);
+	RAnalFunction *other = r_anal_create_function (anal, "shared", 0x2000, 0, NULL);
+	RAnalBlock *bb = r_anal_create_block (anal, 0x1000, 61);
+	RAnalBlock *tail = r_anal_create_block (anal, 0x1100, 4);
+	r_anal_function_add_block (fcn, bb);
+	r_anal_function_add_block (other, bb);
+	r_anal_function_add_block (fcn, tail);
+	mu_assert_true (r_anal_bb_set_offset (bb, 1, 3), "second instruction");
+	mu_assert_true (r_anal_bb_set_offset (bb, 2, 57), "last retained instruction");
+	mu_assert_true (r_anal_bb_set_offset (bb, 3, 60), "instruction outside new boundary");
+	bb->ninstr = 4;
+	tail->ninstr = 1;
+	fcn->ninstr = 5;
+	other->ninstr = 4;
+	fcn->meta.numcallrefs = 1;
+	other->meta.numcallrefs = 1;
+	bb->jump = 0x1100;
+
+	mu_assert_true (r_anal_function_resize (fcn, 58), "resize function");
+	mu_assert_eq (bb->size, 58, "new block size");
+	mu_assert_eq (bb->ninstr, 3, "discard instruction starts beyond boundary");
+	mu_assert_eq (r_anal_bb_offset_inst (bb, 2), 57, "retain in-range offset");
+	mu_assert_eq (r_anal_bb_offset_inst (bb, 3), UT16_MAX, "out-of-range instruction removed");
+	mu_assert_eq (fcn->ninstr, 3, "resized function instruction count");
+	mu_assert_eq (other->ninstr, 3, "shared owner instruction count");
+	mu_assert_eq (RVecAnalBlockPtr_length (&fcn->bbs), 1, "tail removed");
+	mu_assert_eq (bb->jump, UT64_MAX, "out-of-range jump removed");
+	mu_assert_eq (other->meta.numcallrefs, -1, "shared call count invalidated");
+	r_unref (tail);
+	r_unref (bb);
+	r_anal_free (anal);
+	mu_end;
+}
+
 int all_tests(void) {
+	mu_run_test (test_r_anal_function_resize_instruction_offsets);
 	mu_run_test (test_r_anal_function_relocate);
 	mu_run_test (test_r_anal_function_filtered_name_collision);
 	mu_run_test (test_r_anal_function_rename);

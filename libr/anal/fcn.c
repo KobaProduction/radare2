@@ -278,6 +278,15 @@ R_API int r_anal_function_resize(RAnalFunction *fcn, int newsize) {
 		}
 		if (bb->addr + bb->size >= eof) {
 			r_anal_block_set_size (bb, eof - bb->addr);
+			while (bb->ninstr > 0 && r_anal_bb_offset_inst (bb, bb->ninstr - 1) >= bb->size) {
+				bb->ninstr--;
+			}
+			RAnalFunction *owner;
+			RListIter *it;
+			r_list_foreach (bb->fcns, it, owner) {
+				owner->ninstr = r_anal_function_instrcount (owner);
+				owner->meta.numcallrefs = -1;
+			}
 			r_anal_block_update_hash (bb);
 		}
 		if (bb->jump != UT64_MAX && bb->jump >= eof) {
@@ -288,6 +297,8 @@ R_API int r_anal_function_resize(RAnalFunction *fcn, int newsize) {
 		}
 		bb_idx++;
 	}
+	fcn->ninstr = r_anal_function_instrcount (fcn);
+	fcn->meta.numcallrefs = -1;
 	return true;
 }
 
@@ -3420,7 +3431,7 @@ static char *function_signature_string(const char *name, const char *ret_type, R
 		}
 	}
 	if (ok) {
-		signature = r_str_newf ("%s %s (%s);", r_str_get_fail (ret_type, "void"), r_str_get_fail (sane, name), r_strbuf_get (&args));
+		signature = r_str_newf ("%s %s (%s);", r_str_get_fail (ret_type, "?"), r_str_get_fail (sane, name), r_strbuf_get (&args));
 	}
 	free (sane);
 	r_strbuf_fini (&args);
@@ -3616,12 +3627,16 @@ R_API bool r_anal_function_set_signature(RAnal *anal, RAnalFunction *fcn, const 
 	bool ok = false;
 
 	R_RETURN_VAL_IF_FAIL (anal && fcn && anal->sdb_types && signature, false);
+	// A missing return type is not a declaration of void.
+	if (R_STR_ISEMPTY (signature->ret_type) || !strcmp (signature->ret_type, "?")) {
+		return false;
+	}
 	type_name = function_signature_type_name (anal, fcn);
 	if (R_STR_ISEMPTY (type_name)) {
 		free (type_name);
 		return false;
 	}
-	resolved_ret_type = R_STR_ISNOTEMPTY (signature->ret_type)? signature->ret_type: "void";
+	resolved_ret_type = signature->ret_type;
 	const char *callconv = R_STR_ISNOTEMPTY (signature->callconv)
 		? signature->callconv
 		: function_signature_callconv (anal, fcn, type_name);
@@ -3653,6 +3668,19 @@ R_API int r_anal_str_to_fcn(RAnal *a, RAnalFunction *f, const char *sig) {
 	char *out = r_anal_cparse (a, sig, &error_msg);
 	if (out) {
 		r_anal_save_parsed_type (a, out);
+		/* An explicit signature of a renamed function must supersede its
+		 * imported address signature, without erasing the original DWARF type. */
+		char *linked = function_signature_address_type_name (a->sdb_types, f->addr);
+		if (linked && strcmp (linked, f->name)) {
+			Sdb *parsed = sdb_new0 ();
+			if (parsed) {
+				if (sdb_query_lines (parsed, out) && r_type_func_prototype_exist (parsed, f->name)) {
+					r_anal_types_set_link (a, f->name, f->addr);
+				}
+				sdb_free (parsed);
+			}
+		}
+		free (linked);
 		RAnalFunctionSignature *signature = r_anal_function_get_signature (f);
 		if (signature) {
 			function_signature_sync (f, signature);

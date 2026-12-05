@@ -21,6 +21,10 @@ static bool rprj_global_clear_cb(void *user, const char *key, const char *value)
 }
 
 static void rprj_type_load(RPrjCursor *cur, int mode, ut64 next_entry) {
+	// Load the selected ABI's base types before restoring analyst types.
+	if (mode & R_CORE_NEWPRJ_MODE_LOAD) {
+		r_core_anal_type_init (cur->core);
+	}
 	RBuffer *b = cur->b;
 	while (rprj_entry_has (b, next_entry, 8)) {
 		ut32 key_index, value_index;
@@ -318,7 +322,7 @@ static void rprj_flag_load(RPrjCursor *cur, int mode, ut64 next_entry) {
 			if (fe.comment) {
 				r_flag_item_set_comment (core->flags, fi, fe.comment);
 			}
-			if (R_STR_ISNOTEMPTY (fe.alias)) {
+			if (!(mode & R_CORE_NEWPRJ_MODE_CHECKPOINT) && R_STR_ISNOTEMPTY (fe.alias)) {
 				r_flag_item_set_alias (core->flags, fi, fe.alias);
 			}
 		}
@@ -1123,6 +1127,35 @@ static void rprj_vart_load(RPrjCursor *cur, int mode, ut64 next_entry) {
 	rprj_meta_load (cur, mode, next_entry, R_META_TYPE_VARTYPE);
 }
 
+static bool rprj_data_load(RPrjCursor *cur, int mode, ut64 next_entry) {
+	RBuffer *b = cur->b;
+	while (rprj_entry_has (b, next_entry, RPRJ_CMNT_SIZE)) {
+		R2ProjectComment data;
+		if (!rprj_cmnt_read (b, &data)) {
+			return false;
+		}
+		const char *text = data.text == UT32_MAX? NULL: rprj_st_get (cur->st, data.text);
+		R2ProjectAddr addr = { .mod = data.mod, .delta = data.delta };
+		ut64 va, end;
+		if ((data.text != UT32_MAX && !text) || !data.size || !rprj_mod_va (cur, &addr, &va)
+			|| va == UT64_MAX || r_add_overflow (va, data.size - 1, &end)) {
+			R_LOG_WARN ("Invalid data range record");
+			return false;
+		}
+		if (mode & R_CORE_NEWPRJ_MODE_LOG) {
+			r_strbuf_appendf (cur->out, "      0x%08" PFMT64x " %" PFMT64u "\n", va, data.size);
+		}
+		if (mode & R_CORE_NEWPRJ_MODE_SCRIPT) {
+			r_strbuf_appendf (cur->out, "'@0x%08" PFMT64x "'Cd %" PFMT64u "\n", va, data.size);
+		}
+		if ((mode & R_CORE_NEWPRJ_MODE_LOAD)
+			&& !r_meta_set (cur->core->anal, R_META_TYPE_DATA, va, data.size, text)) {
+			return false;
+		}
+	}
+	return r_buf_at (b) == next_entry;
+}
+
 static void rprj_fmt_load(RPrjCursor *cur, int mode, ut64 next_entry) {
 	RBuffer *b = cur->b;
 	while (rprj_entry_has (b, next_entry, RPRJ_CMNT_SIZE)) {
@@ -1637,21 +1670,247 @@ static bool rprj_cmds_approve(RPrjCursor *cur) {
 	return run;
 }
 
-static void rprj_restore_io_maps(RPrjCursor *cur) {
-	ut32 mapsize = 0;
-	ut8 *mapsbuf = rprj_find (cur->b, RPRJ_MAPS, &mapsize);
-	RBuffer *maps = mapsbuf? r_buf_new_with_bytes (mapsbuf, mapsize): NULL;
-	if (maps) {
-		RBuffer *ob = cur->b;
-		cur->b = maps;
-		rprj_maps_restore (cur);
-		cur->b = ob;
-		r_unref (maps);
+// PE fixups must target the loaded file's own visible map, not a shadowing module.
+static bool rprj_pe_reloc_overlay(RIO *io, ut64 addr, const ut8 *buf, int len) {
+	if (len < 1 || !io->desc || (ut64)(len - 1) > UT64_MAX - addr) {
+		return false;
 	}
-	free (mapsbuf);
+	RIOMap *map = r_io_bank_get_map_at (io, io->bank, addr);
+	if (!map || map->fd != io->desc->fd || map != r_io_bank_get_map_at (io, io->bank, addr + len - 1)) {
+		return false;
+	}
+	return r_io_vwrite_to_overlay_at (io, addr, buf, len);
 }
 
-static void rprj_load_mods(RPrjCursor *cur, ut8 **out_buf) {
+typedef struct {
+	ut32 fd;
+	ut32 plugin_idx;
+	ut64 base;
+	ut64 load;
+	ut64 size;
+	ut32 rawstr;
+	ut32 flags;
+	ut8 digest[R_HASH_SIZE_SHA256];
+	ut64 got_base;
+	ut64 got_size;
+	ut64 got_budget;
+} RPrjBinState;
+
+static bool rprj_bin_record_read(RBuffer *state, RPrjBinState *record) {
+	ut8 sizes[24], layout[24];
+	if (!rprj_read_le32 (state, &record->fd) || !rprj_read_le32 (state, &record->plugin_idx)
+			|| !rprj_read_exact (state, sizes, sizeof (sizes)) || !rprj_read_le32 (state, &record->rawstr)
+			|| !rprj_read_le32 (state, &record->flags) || record->flags > 7 || record->rawstr > ST32_MAX
+			|| !rprj_read_exact (state, record->digest, sizeof (record->digest))
+			|| !rprj_read_exact (state, layout, sizeof (layout))) {
+		return false;
+	}
+	record->base = r_read_le64 (sizes);
+	record->load = r_read_le64 (sizes + 8);
+	record->size = r_read_le64 (sizes + 16);
+	record->got_base = r_read_le64 (layout);
+	record->got_size = r_read_le64 (layout + 8);
+	record->got_budget = r_read_le64 (layout + 16);
+	if (record->flags & RPRJ_BIN_ELF_LAYOUT) {
+		if (!(record->flags & RPRJ_BIN_RELOCATED) || record->got_size > UT64_MAX - record->got_base) {
+			return false;
+		}
+	} else if (record->got_base || record->got_size || record->got_budget) {
+		return false;
+	}
+	return record->size && record->size <= ST64_MAX;
+}
+
+static bool rprj_bin_count_read(RBuffer *state, ut32 *io_fd, ut32 *count) {
+	return rprj_read_le32 (state, io_fd) && rprj_read_le32 (state, count)
+		&& *count <= (r_buf_size (state) - r_buf_at (state)) / (64 + R_HASH_SIZE_SHA256);
+}
+
+static bool rprj_bin_state_preflight(RPrjCursor *cur, RBuffer *state, HtUU *uris, HtUU *got) {
+	ut32 io_fd, count;
+	if (!rprj_bin_count_read (state, &io_fd, &count)) {
+		return false;
+	}
+	HtUU *seen = ht_uu_new0 ();
+	if (!seen) {
+		return false;
+	}
+	bool selected = false;
+	bool ok = false;
+	ut32 i;
+	for (i = 0; i < count; i++) {
+		RPrjBinState record;
+		if (!rprj_bin_record_read (state, &record) || ((record.flags & RPRJ_BIN_SELECTED) && selected)) {
+			goto done;
+		}
+		bool found;
+		const ut64 idx = ht_uu_find (uris, record.fd, &found);
+		const char *uri = found? rprj_st_get (cur->st, idx >> 32): NULL;
+		const char *plugin = rprj_st_get (cur->st, record.plugin_idx);
+		if (!uri || !r_file_exists (uri) || !plugin || !r_libstore_find_name (cur->core->bin->libstore, plugin)
+				|| ht_uu_find (seen, record.fd, NULL) || !ht_uu_insert (seen, record.fd, 1)) {
+			goto done;
+		}
+		if (record.flags & RPRJ_BIN_ELF_LAYOUT) {
+			if ((strcmp (plugin, "elf") && strcmp (plugin, "elf64"))
+					|| (record.got_size && ht_uu_find (got, record.got_base, NULL) != record.got_size)) {
+				R_LOG_ERROR ("Invalid saved ELF relocation layout");
+				goto done;
+			}
+		} else if ((record.flags & RPRJ_BIN_RELOCATED) && (!strcmp (plugin, "elf") || !strcmp (plugin, "elf64"))) {
+			R_LOG_ERROR ("Missing saved ELF relocation layout");
+			goto done;
+		}
+		RBuffer *source = r_buf_new_file (uri, O_RDONLY, 0);
+		ut8 digest[R_HASH_SIZE_SHA256];
+		const ut64 size = source? r_buf_size (source): 0;
+		const bool matches = source && record.load <= size && record.size <= size - record.load
+			&& rprj_buffer_sha256 (source, digest) && !memcmp (digest, record.digest, sizeof (digest));
+		r_unref (source);
+		if (!matches) {
+			R_LOG_ERROR ("Project binary contents changed or unreadable: %s", uri);
+			goto done;
+		}
+		selected |= (record.flags & RPRJ_BIN_SELECTED) != 0;
+	}
+	ok = r_buf_at (state) == r_buf_size (state);
+done:
+	ht_uu_free (seen);
+	return ok;
+}
+
+static bool rprj_bin_restore_one(RCore *core, RBuffer *state, HtUU *fds, R2ProjectStringTable *st, RBinFile **selected) {
+	RPrjBinState record;
+	if (!rprj_bin_record_read (state, &record)) {
+		return false;
+	}
+	bool found;
+	const ut64 fd = ht_uu_find (fds, record.fd, &found);
+	const char *plugin = rprj_st_get (st, record.plugin_idx);
+	if (!found || !plugin || r_bin_file_find_by_fd (core->bin, fd)) {
+		return false;
+	}
+	RIODesc *d = r_io_desc_get (core->io, fd);
+	const ut64 size = r_io_fd_size (core->io, fd);
+	if (!d || !r_file_exists (d->uri) || record.load > size || record.size > size - record.load
+			|| !r_io_use_fd (core->io, fd)) {
+		return false;
+	}
+	ut8 actual[R_HASH_SIZE_SHA256];
+	if (!rprj_fd_sha256 (core, fd, actual) || memcmp (actual, record.digest, sizeof (actual))) {
+		R_LOG_ERROR ("Project binary contents changed: %s", d->uri);
+		return false;
+	}
+	RBinFileOptions opt;
+	r_bin_file_options_init (&opt, fd, record.base, record.load, record.rawstr);
+	opt.pluginname = plugin;
+	opt.sz = record.size;
+	// The saved profile, not a previously forced loader, owns this binary.
+	char *force = core->bin->force;
+	core->bin->force = NULL;
+	const bool opened = r_bin_open_io (core->bin, &opt);
+	core->bin->force = force;
+	if (!opened) {
+		return false;
+	}
+	RBinFile *bf = r_bin_cur (core->bin);
+	if (!bf || !bf->bo || bf->fd != fd || !bf->bo->plugin
+			|| strcmp (bf->bo->plugin->meta.name, plugin) || bf->bo->baddr != record.base
+			|| bf->bo->loadaddr != record.load || r_buf_size (bf->buf) != record.size) {
+		return false;
+	}
+	Sdb *layout = NULL;
+	if (record.flags & RPRJ_BIN_ELF_LAYOUT) {
+		if (strcmp (plugin, "elf") && strcmp (plugin, "elf64")) {
+			return false;
+		}
+		layout = sdb_ns (bf->sdb, "elf.relocs.layout", 1);
+		if (!layout) {
+			return false;
+		}
+		sdb_num_set (layout, "base", record.got_base, 0);
+		sdb_num_set (layout, "size", record.got_size, 0);
+		sdb_num_set (layout, "budget", record.got_budget, 0);
+		sdb_bool_set (layout, "restore", true, 0);
+	}
+	if (record.flags & RPRJ_BIN_RELOCATED) {
+		RIOOverlayWriteAt previous = core->bin->iob.overlay_write_at;
+		core->bin->iob.overlay_write_at = (!strcmp (plugin, "pe") || !strcmp (plugin, "pe64"))
+			? rprj_pe_reloc_overlay: r_io_vwrite_to_overlay_at;
+		r_bin_patch_relocs (bf);
+		core->bin->iob.overlay_write_at = previous;
+		if (layout) {
+			sdb_unset (layout, "restore", 0);
+		}
+		if (!bf->bo->is_reloc_patched) {
+			return false;
+		}
+	}
+	if (record.flags & RPRJ_BIN_SELECTED) {
+		if (*selected) {
+			return false;
+		}
+		*selected = bf;
+	}
+	return true;
+}
+
+static bool rprj_bin_state_restore(RPrjCursor *cur, RBuffer *state, HtUU *fds) {
+	ut32 io_fd, count;
+	if (!rprj_bin_count_read (state, &io_fd, &count)) {
+		return false;
+	}
+	RCore *core = cur->core;
+	RBinFile *selected = NULL;
+	ut32 i;
+	for (i = 0; i < count; i++) {
+		if (!rprj_bin_restore_one (core, state, fds, cur->st, &selected)) {
+			return false;
+		}
+	}
+	r_io_drain_overlay (core->io);
+	if (selected && !r_bin_file_set_cur_binfile (core->bin, selected)) {
+		return false;
+	}
+	bool found;
+	const ut64 fd = ht_uu_find (fds, io_fd, &found);
+	if (found) {
+		r_io_use_fd (core->io, fd);
+	}
+	return r_buf_at (state) == r_buf_size (state);
+}
+
+static bool rprj_restore_io_maps(RPrjCursor *cur, bool preflight) {
+	ut32 mapsize = 0, statesize = 0;
+	ut8 *mapsbuf = rprj_find (cur->b, RPRJ_MAPS, &mapsize);
+	ut8 *statebuf = rprj_find (cur->b, RPRJ_BIN_STATE, &statesize);
+	RBuffer *maps = mapsbuf? r_buf_new_with_bytes (mapsbuf, mapsize): NULL;
+	RBuffer *state = statebuf? r_buf_new_with_bytes (statebuf, statesize): NULL;
+	HtUU *fds = ht_uu_new0 ();
+	bool ok = fds && (!statebuf || state);
+	if (preflight) {
+		HtUU *got = ht_uu_new0 ();
+		ok = ok && (!state || (got && maps && rprj_maps_preflight (cur, maps, state, fds, got)
+			&& rprj_bin_state_preflight (cur, state, fds, got)));
+		ht_uu_free (got);
+	} else if (ok && maps) {
+		RBuffer *ob = cur->b;
+		cur->b = maps;
+		ok = rprj_maps_restore (cur, state, fds);
+		cur->b = ob;
+	}
+	if (!preflight && ok && state) {
+		ok = maps && rprj_bin_state_restore (cur, state, fds);
+	}
+	ht_uu_free (fds);
+	r_unref (maps);
+	r_unref (state);
+	free (mapsbuf);
+	free (statebuf);
+	return ok;
+}
+
+static void rprj_load_mods(RPrjCursor *cur, ut8 **out_buf, bool rebase) {
 	ut32 modsize = 0;
 	*out_buf = rprj_find (cur->b, RPRJ_MODS, &modsize);
 	if (!*out_buf) {
@@ -1673,8 +1932,35 @@ static void rprj_load_mods(RPrjCursor *cur, ut8 **out_buf) {
 		*slot = mod;
 		n += RPRJ_MOD_SIZE;
 	}
-	rprj_mods_rebase (cur);
+	if (rebase) {
+		rprj_mods_rebase (cur);
+	}
 	r_unref (mods);
+}
+
+// Reject broken record envelopes before prj open discards the previous session.
+static bool rprj_open_envelope_valid(RBuffer *b) {
+	const ut64 size = r_buf_size (b);
+	const ut32 unique = (1U << RPRJ_STRS) | (1U << RPRJ_MAPS) | (1U << RPRJ_MODS)
+		| (1U << RPRJ_BIN_STATE) | (1U << RPRJ_ANALYSIS_STATE);
+	ut32 seen = 0;
+	r_buf_seek (b, RPRJ_HEADER_SIZE, SEEK_SET);
+	while (r_buf_at (b) < size) {
+		const ut64 at = r_buf_at (b);
+		R2ProjectEntry entry;
+		if (!rprj_entry_read (b, &entry) || entry.size < RPRJ_ENTRY_SIZE || entry.size > size - at) {
+			return false;
+		}
+		if (entry.type < 32 && (unique & (1U << entry.type))) {
+			const ut32 bit = 1U << entry.type;
+			if (seen & bit) {
+				return false;
+			}
+			seen |= bit;
+		}
+		r_buf_seek (b, at + entry.size, SEEK_SET);
+	}
+	return true;
 }
 
 static char *rprj_load(RCore *core, RBuffer *b, int mode) {
@@ -1714,7 +2000,13 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 		R_LOG_ERROR ("Invalid string table (RPRJ_STRS) in project file");
 		goto done;
 	}
-	cur.run_cmds = (mode & (R_CORE_NEWPRJ_MODE_LOAD | R_CORE_NEWPRJ_MODE_CMD)) && rprj_cmds_approve (&cur);
+	const bool checkpoint = (mode & R_CORE_NEWPRJ_MODE_CHECKPOINT) != 0;
+	if ((mode & R_CORE_NEWPRJ_MODE_RIO)
+			&& (!rprj_open_envelope_valid (b) || !rprj_restore_io_maps (&cur, true))) {
+		R_LOG_ERROR ("Project preflight failed; current session retained");
+		goto done;
+	}
+	cur.run_cmds = !checkpoint && (mode & (R_CORE_NEWPRJ_MODE_LOAD | R_CORE_NEWPRJ_MODE_CMD)) && rprj_cmds_approve (&cur);
 	if (mode & R_CORE_NEWPRJ_MODE_RIO) {
 		if (core->dbg) {
 			r_bp_del_all (core->dbg->bp);
@@ -1724,9 +2016,12 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 		r_core_cmd0 (core, "o--");
 		sdb_foreach (core->anal->sdb, rprj_global_clear_cb, core->anal->sdb);
 		r_config_set (core->config, "prj.name", "");
-		rprj_restore_io_maps (&cur);
+		if (!rprj_restore_io_maps (&cur, false)) {
+			R_LOG_ERROR ("Cannot restore project binary loader state");
+			goto done;
+		}
 	}
-	rprj_load_mods (&cur, &modsbuf);
+	rprj_load_mods (&cur, &modsbuf, !checkpoint && !(mode & R_CORE_NEWPRJ_MODE_RIO));
 
 	R2ProjectEntry entry;
 	r_buf_seek (b, RPRJ_HEADER_SIZE, SEEK_SET);
@@ -1751,6 +2046,9 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			r_strbuf_appendf (out, "'f entry%d.%s=0x%08"PFMT64x"\n", n, rprj_entry_type_tostring (entry.type), r_buf_at (b));
 		}
 		const ut64 next_entry = entry_at + entry.size;
+		if (checkpoint && !R_BETWEEN (0, entry.type, RPRJ_DATA)) {
+			goto done;
+		}
 		switch (entry.type) {
 		case RPRJ_STRS:
 			if (mode & R_CORE_NEWPRJ_MODE_LOG) {
@@ -1759,8 +2057,12 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			break;
 		case RPRJ_MODS:
 		case RPRJ_MAPS:
+		case RPRJ_BIN_STATE:
 			break;
 		case RPRJ_CMDS:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_cmds_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_INFO:
@@ -1772,7 +2074,15 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 		case RPRJ_VART:
 			rprj_vart_load (&cur, mode, next_entry);
 			break;
+		case RPRJ_DATA:
+			if (!rprj_data_load (&cur, mode, next_entry)) {
+				goto done;
+			}
+			break;
 		case RPRJ_FMT:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_fmt_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_TYPE:
@@ -1788,6 +2098,9 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			rprj_flag_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_EVAL:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_eval_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_XREF:
@@ -1800,9 +2113,30 @@ static char *rprj_load(RCore *core, RBuffer *b, int mode) {
 			rprj_hint_load (&cur, mode, next_entry);
 			break;
 		case RPRJ_BRKP:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_breakpoint_load (&cur, mode, next_entry);
 			break;
+		case RPRJ_CHECKPOINT_STATE:
+			if (checkpoint && !rprj_checkpoint_load (&cur, next_entry)) {
+				goto done;
+			}
+			break;
+		case RPRJ_ANALYSIS_STATE:
+			// Full open replaces the analysis, unlike the merge semantics of prj load.
+			if (mode & R_CORE_NEWPRJ_MODE_RIO) {
+				cur.relative_state = true;
+				if (!rprj_checkpoint_load (&cur, next_entry)) {
+					R_LOG_ERROR ("Cannot restore extended project analysis state");
+					goto done;
+				}
+			}
+			break;
 		case RPRJ_SIGS:
+			if (checkpoint) {
+				goto done;
+			}
 			rprj_signal_load (&cur, mode, next_entry);
 			break;
 		}

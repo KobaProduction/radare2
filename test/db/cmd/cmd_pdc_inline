@@ -20,7 +20,7 @@ EXPECT=<<EOF
 false
 0
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void caller (void) {
+? caller (void) {
     { // inline child
         eax += 1
     }
@@ -137,7 +137,7 @@ pdc @ 0
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void caller (void) {
+? caller (void) {
     edi = 7
     { // inline child
         eax = rdi + 3 // arg1
@@ -163,7 +163,7 @@ pdc @ 0
 EOF
 EXPECT=<<EOF
 // callconv: rax amd64 (rdi, rsi, rdx, rcx, r8, r9, stack);
-void caller (void) {
+? caller (void) {
     edi = rax + 1
     { // inline child
         eax = rdi + 3 // arg1
