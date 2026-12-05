@@ -597,7 +597,7 @@ static RCoreHelpMessage help_msg_af = {
 	"afna", "", "suggest automatic name for current offset",
 	"afo", "[?j] [fcn.name]", "show address for the function name or current offset",
 	"afr", " ([name]) ([addr])", "analyze functions recursively",
-	"afs", "[?] ([fcnsign])", "get/set function signature (? return type is unknown; afs! uses cfg.editor)",
+	"afs", "[?] ([fcnsign])", "get/set function signature at current address (afs! uses cfg.editor)",
 	"afS", "[stack_size]", "set stack frame size for function at current address",
 //	"afsr", " [function_name] [new_type]", "change type for given function",
 	"aft", "[?]", "type matching, type propagation",
@@ -877,7 +877,7 @@ static RCoreHelpMessage help_msg_afn = {
 
 static RCoreHelpMessage help_msg_afs = {
 	"Usage:", "afs[r]", " Analyze function signatures",
-	"afs", " ([fcnsign])", "get/set function signature (? return type is unknown; afs! uses cfg.editor)",
+	"afs", " ([fcnsign])", "get/set function signature at current address (afs! uses cfg.editor)",
 	"afsq", "", "same as afs without the error message",
 	"afsQ", "", "same as afsq, silent at function entry",
 	"afs!", "", "edit function signature with cfg.editor",
@@ -5344,59 +5344,69 @@ static void cmd_afsr(RCore *core, const char *input) {
 
 static void printfcnjson(RCore *core, RAnalFunction *fcn) {
 	RAnal *a = fcn->anal;
-	RAnalFunctionSignature *sig = r_anal_function_get_signature (fcn);
-	if (!sig) {
-		R_LOG_ERROR ("Function signature unavailable");
-		r_core_return_code (core, R_CMD_RC_FAILURE);
-		return;
-	}
 	PJ *pj = a->coreb.pjWithEncoding (core);
-	if (!pj) {
-		r_anal_function_signature_free (sig);
-		return;
+	const char *realname = NULL, *import_substring = NULL;
+
+	RFlagItem *flag = a->flag_get (a->flb.f, false, fcn->addr);
+	// Can't access R_FLAGS_FS_IMPORTS, since it is defined in r_core.h
+	if (flag && flag->space && !strcmp (flag->space->name, "imports")) {
+		// Get substring after last dot
+		import_substring = r_str_rchr (fcn->name, NULL, '.');
+		if (import_substring) {
+			realname = import_substring + 1;
+		}
+	} else {
+		realname = fcn->name;
 	}
+
+	unsigned int i;
+	const char *ret_type = sdb_const_getf (a->sdb_types, NULL, "func.%s.ret", realname);
+	const char *argc_str = sdb_const_getf (a->sdb_types, NULL, "func.%s.args", realname);
+
+	int argc = argc_str? atoi (argc_str): 0;
+
 	pj_o (pj);
 	pj_ks (pj, "name", fcn->name);
-	pj_kb (pj, "noreturn", sig->noreturn || r_anal_noreturn_at_addr (a, fcn->addr));
-	if (sig->ret_type) {
-		pj_ks (pj, "ret", sig->ret_type);
+	const bool no_return = r_anal_noreturn_at_addr (a, fcn->addr);
+	pj_kb (pj, "noreturn", no_return);
+	if (ret_type) {
+		pj_ks (pj, "ret", ret_type);
 	} else {
 		pj_knull (pj, "ret");
 	}
-	const char *fcncc = sig->callconv;
+	const char *fcncc = r_anal_function_cc (fcn);
 	if (fcncc) {
 		pj_ks (pj, "callconv", fcncc);
 	}
-	pj_kn (pj, "argc", r_list_length (sig->params));
+	pj_kn (pj, "argc", argc);
 	pj_k (pj, "args");
 	pj_a (pj);
-	RListIter *iter;
-	RAnalFunctionParam *param;
-	int i = 0;
-	r_list_foreach (sig->params, iter, param) {
+	for (i = 0; i < argc; i++) {
+		const char *argname;
+		char *arg_i = func_arg_at (a->sdb_types, realname, i, &argname);
+		if (!arg_i) {
+			continue;
+		}
 		pj_o (pj);
-		if (param->name) {
-			pj_ks (pj, "name", param->name);
+		if (argname) {
+			pj_ks (pj, "name", argname);
+			pj_ks (pj, "type", arg_i);
+			const char *rn = fcncc? r_anal_cc_argloc (a, fcncc, i, 0, -1): NULL;
+			if (!rn) {
+				rn = r_reg_alias_getname (a->reg, R_REG_ALIAS_A0 + i);
+			}
+			if (rn) {
+				pj_ks (pj, "cc", rn);
+			}
 		}
-		if (param->type) {
-			pj_ks (pj, "type", param->type);
-		}
-		const char *rn = fcncc? r_anal_cc_argloc (a, fcncc, i, 0, -1): NULL;
-		if (!rn) {
-			rn = r_reg_alias_getname (a->reg, R_REG_ALIAS_A0 + i);
-		}
-		if (rn) {
-			pj_ks (pj, "cc", rn);
-		}
+		free (arg_i);
 		pj_end (pj);
-		i++;
 	}
 	pj_end (pj);
 	pj_end (pj);
-	char *out = pj_drain (pj);
-	r_cons_println (core->cons, out);
-	free (out);
-	r_anal_function_signature_free (sig);
+	char *s = pj_drain (pj);
+	r_cons_println (core->cons, s);
+	free (s);
 }
 
 static void cmd_afsj(RCore *core, const char *arg) {
@@ -7049,7 +7059,7 @@ static int cmd_af(RCore *core, const char *input) {
 		case '!': { // "afs!"
 			char *sig = r_core_cmd_str (core, "afs");
 			char *data = r_core_editor (core, NULL, sig, NULL);
-			if (sig && data && strcmp (r_str_trim_head_ro (data), r_str_trim_head_ro (sig))) {
+			if (sig && data) {
 				r_core_callf (core, "afs %s", data);
 			}
 			free (sig);
@@ -7092,11 +7102,6 @@ static int cmd_af(RCore *core, const char *input) {
 			if (input[2] == ' ') {
 				const char *arg = r_str_trim_head_ro (input + 2);
 				if (R_STR_ISNOTEMPTY (arg)) {
-					if (*arg == '?') {
-						R_LOG_ERROR ("Specify a return type before setting the function signature");
-						r_core_return_code (core, R_CMD_RC_FAILURE);
-						break;
-					}
 					// parse function signature here
 					char *fcnstr = r_str_newf ("%s;", arg), *fcnstr_copy = strdup (fcnstr);
 					char *save_ptr = NULL;

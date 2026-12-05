@@ -29,7 +29,7 @@ EXPECT=<<EOF
 custom_fatal (int status);
   stack: 0x00000000 (vars:0 args:1)
 custom_fatal (int status);
-? custom_fatal (int status);
+void custom_fatal (int status);
 void custom_fatal (int status);
 [{"name":"custom_fatal","args":[{"name":"status","type":"int"}],"count":1}]
   stack: 0x00000000 (vars:0 args:1)
@@ -59,7 +59,8 @@ z*~za fallback t
 EOF
 EXPECT=<<EOF
 fallback (int first, int second, int third, int last);
-? fallback (int first, int second, int third, int last);
+void fallback (int first, int second, int third, int last);
+za fallback t void fallback (int first, int second, int third, int last)
 EOF
 RUN
 
@@ -81,7 +82,8 @@ z*~za fallback t
 EOF
 EXPECT=<<EOF
 fallback (int32_t first, int32_t second, int32_t third, int32_t stack_arg);
-? fallback (int32_t first, int32_t second, int32_t third, int32_t stack_arg);
+void fallback (int32_t first, int32_t second, int32_t third, int32_t stack_arg);
+za fallback t void fallback (int32_t first, int32_t second, int32_t third, int32_t stack_arg)
 EOF
 RUN
 

@@ -36,6 +36,7 @@ prj save .tmp/newprj-globals.prj > /dev/null
 k anal/global.inferred.0x900=uint8_t
 prj open .tmp/newprj-globals.prj > /dev/null
 k anal/global.inferred.0x900
+prj load .tmp/newprj-globals.prj > /dev/null
 avgj
 tsc Pair
 tss Pair[2]
@@ -1557,54 +1558,5 @@ EXPECT=<<END
 5250524a06000000
 END
 EXPECT_ERR=<<END
-END
-RUN
-
-NAME=newprj data ranges retain sizes and rebase
-FILE=malloc://0x100
-CMDS=<<EOF
-mkdir .tmp
-rm .tmp/newprj-data-rebase.prj
-Cd 4 @ 0x20
-Cd 2 @ 0x40
-prj save .tmp/newprj-data-rebase.prj > /dev/null
-Cd-*
-prj load .tmp/newprj-data-rebase.prj > /dev/null
-Cd
-Cd-*
-o--
-o malloc://0x100 0x1000
-prj load .tmp/newprj-data-rebase.prj > /dev/null
-Cd
-rm .tmp/newprj-data-rebase.prj
-EOF
-EXPECT=<<EOF
-0x00000020 data Cd 4
-0x00000040 data Cd 2
-0x00001020 data Cd 4
-0x00001040 data Cd 2
-EOF
-RUN
-
-NAME=newprj open restores analyzed instruction metadata
-FILE=hex://b807000000c3
-ARGS=-a x86 -b 64 -m 0x1000
-CMDS=<<END
-mkdir .tmp
-af @ 0x1000
-aflj~{[0].ninstrs}
-afbj~{[0].instrs} @ 0x1000
-prj save .tmp/newprj-instruction-state.prj > /dev/null
-o--
-prj open .tmp/newprj-instruction-state.prj > /dev/null
-aflj~{[0].ninstrs}
-afbj~{[0].instrs} @ 0x1000
-rm .tmp/newprj-instruction-state.prj
-END
-EXPECT=<<END
-2
-[4096,4101]
-2
-[4096,4101]
 END
 RUN

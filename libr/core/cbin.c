@@ -776,9 +776,7 @@ R_API void r_core_anal_cc_init(RCore *core) {
 	RCorePriv *priv = core->priv;
 	const int bits = core->anal->config->bits;
 	r_str_after (anal_arch, '.');
-	/* r_anal_purge can empty the convention database without changing the ISA. */
-	const bool have_cc = R_STR_ISNOTEMPTY (r_anal_cc_default (core->anal));
-	if (have_cc && priv->old_bits != -1) {
+	if (priv->old_bits != -1) {
 		if (priv->old_bits == bits) {
 			if (!strcmp (priv->old_arch, anal_arch)) {
 				free (anal_arch);
@@ -811,7 +809,7 @@ R_API void r_core_anal_cc_init(RCore *core) {
 	free (fcnsigndir);
 	Sdb *cc = core->anal->sdb_cc;
 	// Avoid sdb reloading
-	if (have_cc && cc->path && (!strcmp (cc->path, dbpath) || !strcmp (cc->path, dbhomepath))) {
+	if (cc->path && (!strcmp (cc->path, dbpath) || !strcmp (cc->path, dbhomepath))) {
 		free (anal_arch);
 		free (dbpath);
 		free (dbhomepath);

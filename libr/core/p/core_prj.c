@@ -8,52 +8,8 @@
 #include "newprj/newprj.h"
 #include "newprj/format.inc.c"
 #include "newprj/maps.inc.c"
-#include "newprj/checkpoint.inc.c"
 #include "newprj/save.inc.c"
 #include "newprj/load.inc.c"
-
-/* Data-only checkpoint for a caller-verified already-open program. No script,
- * config, IO, debug or embedded command records are restored. */
-R_API RBuffer *r_core_analysis_checkpoint_capture(RCore *core) {
-	R_RETURN_VAL_IF_FAIL (core && core->io && core->io->desc, NULL);
-	return rprj_capture (core, true);
-}
-
-R_API bool r_core_analysis_checkpoint_restore(RCore *core, RBuffer *buffer) {
-	R_RETURN_VAL_IF_FAIL (core && core->io && core->io->desc && buffer, false);
-	/* Validate the chunk envelope and allowlist before mutating analysis. */
-	R2ProjectHeader hdr;
-	r_buf_seek (buffer, 0, SEEK_SET);
-	if (!rprj_header_read (buffer, &hdr) || hdr.version != RPRJ_VERSION) {
-		return false;
-	}
-	const ut64 size = r_buf_size (buffer);
-	ut32 seen = 0;
-	const ut32 required = (1U << RPRJ_MODS) | (1U << RPRJ_TYPE) | (1U << RPRJ_FLAG)
-		| (1U << RPRJ_TLNK) | (1U << RPRJ_GLOB) | (1U << RPRJ_CMNT)
-		| (1U << RPRJ_VART) | (1U << RPRJ_HINT) | (1U << RPRJ_FUNC)
-		| (1U << RPRJ_XREF) | (1U << RPRJ_STRS) | (1U << RPRJ_CHECKPOINT_STATE);
-	const ut32 allowed = required | (1U << RPRJ_DATA);
-	while (r_buf_at (buffer) < size) {
-		const ut64 at = r_buf_at (buffer);
-		R2ProjectEntry entry;
-		if (!rprj_entry_read (buffer, &entry) || entry.type >= 32
-			|| !(allowed & (1U << entry.type)) || (seen & (1U << entry.type))
-			|| entry.size < RPRJ_ENTRY_SIZE || entry.size > size - at) {
-			return false;
-		}
-		seen |= 1U << entry.type;
-		r_buf_seek (buffer, at + entry.size, SEEK_SET);
-	}
-	if ((seen & required) != required) {
-		return false;
-	}
-	r_buf_seek (buffer, 0, SEEK_SET);
-	char *result = rprj_load (core, buffer, R_CORE_NEWPRJ_MODE_LOAD | R_CORE_NEWPRJ_MODE_CHECKPOINT);
-	const bool ok = result != NULL;
-	free (result);
-	return ok;
-}
 
 static RCoreHelpMessage help_msg_prj = {
 	"Usage:", "prj [action] [file]", "Manage project files",
@@ -84,6 +40,9 @@ static RCmdResult prj_save(RCmdContext *ctx, const char *file) {
 			&& !r_cons_yesno (ctx->cons, 'y', "Overwrite project file (Y/n)")) {
 		R_LOG_ERROR ("File exists");
 		return (RCmdResult) { .status = 1 };
+	}
+	if (exists) {
+		r_file_rm (file);
 	}
 	return (RCmdResult) { .status = r_core_newprj_save (core, file)? 0: 1 };
 }

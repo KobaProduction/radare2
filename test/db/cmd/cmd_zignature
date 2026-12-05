@@ -54,6 +54,7 @@ EXPECT=<<EOF
     "realname": "unsigned long const& std::min<unsigned long>(unsigned long const&, unsigned long const&)",
     "rawname": "__ZSt3minImERKT_S2_S2_",
     "demangled": "unsigned long const& std::min<unsigned long>(unsigned long const&, unsigned long const&)",
+    "types": "void sym.unsigned_long_const_std__min_unsigned_long__unsigned_long_const__unsigned_long_const_ (int32_t arg_8h, int32_t arg_ch)",
     "refs": [
       
     ],
@@ -1005,7 +1006,7 @@ zb ~sym.duplicate?
 ?e --
 af @0x00484d40
 zaf fcn.00484d40 fcn.00484d40
-z*~za fcn.00484d40 t
+zj~{[0][types]}
 ?e --
 aa
 e zign.maxsz = 32
@@ -1028,6 +1029,7 @@ EOF
 EXPECT=<<EOF
 4
 --
+void fcn.00484d40 (int64_t arg1)
 --
 --
 --
@@ -1076,6 +1078,7 @@ za sym.bcopy b f30f1efa4887fee92479f9ff:ffffffffffffffff00000000
 za sym.bcopy g cc=0 nbbs=1 edges=1 ebbs=0 bbsum=12
 za sym.bcopy o 0x0008a900
 za sym.bcopy R YmNvcHk=
+za sym.bcopy t void sym.bcopy (int64_t arg1)
 za sym.bcopy v tr88:arg1:int64_t
 za sym.bcopy h 6f9938a0cb75b842a94a45bfe2f8c83832359627e228926dc396950b678fb5df
 --
@@ -1097,6 +1100,7 @@ za sym.deregister_tm_clones b e8e400000081c26b2f00008d8a180000008d821800000039c8
 za sym.deregister_tm_clones g cc=4 nbbs=4 edges=4 ebbs=2 bbsum=52
 za sym.deregister_tm_clones o 0x00001090
 za sym.deregister_tm_clones R ZGVyZWdpc3Rlcl90bV9jbG9uZXM=
+za sym.deregister_tm_clones t void sym.deregister_tm_clones ()
 za sym.deregister_tm_clones r sym.__x86.get_pc_thunk.dx
 za sym.deregister_tm_clones h 903d0936e77ecc1f2e91f7b2eb2476fdc06d7f2ba9501b1436468dbda5d7caaa
 EOF
@@ -1144,6 +1148,7 @@ za sym.fpathconf b 3c1c0005279c11200399e02127bdfef8afbf0100afb100fcafb000f8afbc0
 za sym.fpathconf g cc=5 nbbs=8 edges=9 ebbs=2 bbsum=176
 za sym.fpathconf o 0x00051490
 za sym.fpathconf R ZnBhdGhjb25m
+za sym.fpathconf t void sym.fpathconf (int32_t arg1, int32_t arg2)
 za sym.fpathconf r sym.__errno_location sym.__errno_location
 za sym.fpathconf v fs-24:var_100h:int32_t, fs-28:var_fch:int32_t, fs-32:var_f8h:int32_t, fs-264:var_10h:int32_t, tr7:arg1:int32_t, tr10:arg2:int32_t
 za sym.fpathconf h 52f232c2d8158ce806cadf84ed77273fb11711dfa6cb5feb997ce03c1459be43
@@ -1164,6 +1169,7 @@ za sym._dl_malloc b 3c1c0002279cc5e40399e0218f82807427bdfff88c590000afbe00041320
 za sym._dl_malloc g cc=8 nbbs=12 edges=16 ebbs=2 bbsum=396
 za sym._dl_malloc o 0x00002a1c
 za sym._dl_malloc R X2RsX21hbGxvYw==
+za sym._dl_malloc t void sym._dl_malloc (int32_t arg1)
 za sym._dl_malloc r sym._dl_dprintf sym._dl_dprintf
 za sym._dl_malloc v fs-20:var_4h:int32_t, fs-28:var_24h:int32_t, fs-32:var_20h:int32_t, fs-36:var_1ch:int32_t, fs-24:var_28h:int32_t, fs-40:var_18h:int32_t, fs-48:var_10h:int32_t, fs-96:var_10h_2:int32_t, fs-92:var_14h:int32_t, fs-60:var_4h_2:int32_t, tr7:arg1:int32_t
 za sym._dl_malloc h ec986971438cf486e01f14e9bc442d9f4c457854207d30fe4aa9f1ffdf892911
@@ -1205,6 +1211,7 @@ za fcn.100e2b0c b 38c000014800000c38c00000480000049421ffd07c0802a63d401013bf2100
 za fcn.100e2b0c g cc=19 nbbs=35 edges=52 ebbs=1 bbsum=448
 za fcn.100e2b0c o 0x100e2b0c
 za fcn.100e2b0c R ZmNuLjEwMGUyYjBj
+za fcn.100e2b0c t void fcn.100e2b0c (int32_t arg1, int32_t arg2, int32_t arg3, int32_t arg_1h)
 za fcn.100e2b0c v fs-36:var_14h:int32_t, fs-4:var_34h:int32_t, tb1:arg_1h:int32_t, tr6:arg2:int32_t, tr7:arg3:int32_t, tr5:arg1:int32_t
 za fcn.100e2b0c h 3b28d8f368cb414615bda7313fc4cdc24096498e7183cc05165607770be26928
 --
@@ -1241,6 +1248,7 @@ za sym._Unwind_VRS_Get b 10b5041c042913d8081c00f072fd05031103030001200ce00220002
 za sym._Unwind_VRS_Get g cc=2 nbbs=4 edges=4 ebbs=1 bbsum=28
 za sym._Unwind_VRS_Get o 0x000078ea
 za sym._Unwind_VRS_Get R X1Vud2luZF9WUlNfR2V0
+za sym._Unwind_VRS_Get t void sym._Unwind_VRS_Get (int32_t arg1, int32_t arg2)
 za sym._Unwind_VRS_Get r sym.__gnu_thumb1_case_uqi
 za sym._Unwind_VRS_Get v tr0:arg1:int32_t, tr1:arg2:int32_t
 za sym._Unwind_VRS_Get h 3132d0ebfa3b792867a4ffc36455e088bf3fcffc7627bd48c64bf901308463db
@@ -1310,6 +1318,7 @@ za sym.strnlen b c1ffffb4ecc300b202ec7c92080c40f2610300542e0400d1cefd44d34310c1a
 za sym.strnlen g cc=7 nbbs=11 edges=14 ebbs=2 bbsum=196
 za sym.strnlen o 0x000131a4
 za sym.strnlen R c3Rybmxlbg==
+za sym.strnlen t void sym.strnlen (int64_t arg1, int64_t arg2, int64_t arg3)
 za sym.strnlen v tr6:arg2:int64_t, tr4:arg1:int64_t, tr12:arg3:int64_t
 za sym.strnlen h c573e9053dfa735f51cca8aea51eda71ca46fd402d11feb4d7f8ccf1b3b46d72
 --
@@ -2144,6 +2153,7 @@ _start:
   realname: _start
   rawname: _start
   next: deregister_tm_clones
+  types: void entry0 (int64_t arg1)
   refs: sym.__libc_csu_fini, sym.__libc_csu_init, sym.main
   vars: tr77:arg1:int64_t
   bbhash: 77ece050bbc234ae3b587a8ef8da536b640f0b000414d63490214c47b18021d2

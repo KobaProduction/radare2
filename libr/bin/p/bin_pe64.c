@@ -759,7 +759,6 @@ RBinPlugin r_bin_plugin_pe64 = {
 	.strings = &strings,
 	.libs = &libs,
 	.relocs = &relocs,
-	.patch_relocs = &patch_relocs,
 	.get_vaddr = &get_vaddr,
 	.trycatch = &trycatch,
 	.create = &create,

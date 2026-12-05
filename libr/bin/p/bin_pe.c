@@ -401,7 +401,6 @@ RBinPlugin r_bin_plugin_pe = {
 	.strings = &strings,
 	.libs = &libs,
 	.relocs = relocs,
-	.patch_relocs = &patch_relocs,
 	.trycatch = &pe_trycatch,
 	.minstrlen = 4,
 	.create = &create,

@@ -1253,7 +1253,8 @@ R_API int r_debug_step_cnum(RDebug *dbg, int steps) {
 	if (steps > dbg->session->maxcnum - dbg->session->cnum) {
 		steps = dbg->session->maxcnum - dbg->session->cnum;
 	}
-	return r_debug_goto_cnum (dbg, dbg->session->cnum + steps)? steps: -1;
+	r_debug_goto_cnum (dbg, dbg->session->cnum + steps);
+	return steps;
 }
 
 R_API int r_debug_continue_kill(RDebug *dbg, int sig) {

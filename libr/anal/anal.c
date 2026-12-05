@@ -541,10 +541,6 @@ R_API void r_anal_purge(RAnal *anal) {
 	r_interval_tree_fini (&anal->meta);
 	r_interval_tree_init (&anal->meta, r_meta_item_free);
 	sdb_reset (anal->sdb_types);
-	// Purge invalidates the loaded type selection.
-	RAnalPriv *priv = R_ANAL_PRIV (anal);
-	priv->types_dirty = true;
-	R_FREE (priv->types_libraries);
 	sdb_reset (anal->sdb_zigns);
 	sdb_reset (anal->sdb_classes);
 	sdb_reset (anal->sdb_classes_attrs);

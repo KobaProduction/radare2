@@ -309,8 +309,8 @@ typedef enum {
 } RAnalFunctionSignatureOrigin;
 
 typedef struct r_anal_function_signature_t {
-	char *signature; // '?' return type in display text means unknown, not a C declaration
-	char *ret_type; // NULL if no return type is known
+	char *signature;
+	char *ret_type;
 	char *callconv;
 	RList *params; // RList<RAnalFunctionParam *>
 	bool noreturn;

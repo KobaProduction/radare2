@@ -4,35 +4,14 @@ ARGS=-a arm -b 32
 CMDS=<<EOF
 wx 0100a0e31eff2fe1
 af probe
-afs
 afsj
 afs void probe(void)
-afs
 afsj
 afsj~{ret}
 EOF
 EXPECT=<<EOF
-? probe ();
 {"name":"probe","noreturn":false,"ret":null,"callconv":"arm32","argc":0,"args":[]}
-void probe ();
 {"name":"probe","noreturn":false,"ret":"void","callconv":"arm32","argc":0,"args":[]}
 void
-EOF
-RUN
-
-NAME=afsj and afs use the same address-linked prototype
-FILE=hex://5589e58b4508c9c3
-ARGS=-a x86 -b 32
-CMDS=<<EOF
-af
-afn linked_probe
-"td uint32_t known_prototype(uint32_t value);"
-tl known_prototype @ 0
-afs
-afsj
-EOF
-EXPECT=<<EOF
-uint32_t linked_probe (uint32_t value);
-{"name":"linked_probe","noreturn":false,"ret":"uint32_t","callconv":"cdecl","argc":1,"args":[{"name":"value","type":"uint32_t","cc":"^"}]}
 EOF
 RUN

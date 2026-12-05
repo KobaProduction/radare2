@@ -26,10 +26,6 @@ static const char *rprj_entry_type_tostring(int a) {
 	case RPRJ_TLNK: return "TypeLinks";
 	case RPRJ_FMT: return "Formats";
 	case RPRJ_GLOB: return "Globals";
-	case RPRJ_DATA: return "Data";
-	case RPRJ_CHECKPOINT_STATE: return "CheckpointState";
-	case RPRJ_ANALYSIS_STATE: return "AnalysisState";
-	case RPRJ_BIN_STATE: return "BinState";
 	}
 	return "UNKNOWN";
 }

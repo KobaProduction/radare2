@@ -27,10 +27,6 @@ enum {
 	RPRJ_TLNK,
 	RPRJ_FMT,
 	RPRJ_GLOB,
-	RPRJ_CHECKPOINT_STATE,
-	RPRJ_DATA,
-	RPRJ_ANALYSIS_STATE,
-	RPRJ_BIN_STATE,
 	RPRJ_MAGIC = 0x4a525052,
 };
 
@@ -53,12 +49,6 @@ enum {
 #define RPRJ_BREAKPOINT_SIZE (RPRJ_ADDR_SIZE + 40)
 #define RPRJ_SIGNAL_SIZE 8
 #define RPRJ_SDB_ADDR_SIZE (8 + RPRJ_ADDR_SIZE)
-
-enum {
-	RPRJ_BIN_SELECTED = 1 << 0,
-	RPRJ_BIN_RELOCATED = 1 << 1,
-	RPRJ_BIN_ELF_LAYOUT = 1 << 2,
-};
 
 
 enum {
@@ -83,8 +73,7 @@ enum {
 	R_CORE_NEWPRJ_MODE_CMD = 4,
 	R_CORE_NEWPRJ_MODE_SCRIPT = 8,
 	R_CORE_NEWPRJ_MODE_DIFF = 16,
-	R_CORE_NEWPRJ_MODE_RIO = 32,
-	R_CORE_NEWPRJ_MODE_CHECKPOINT = 64
+	R_CORE_NEWPRJ_MODE_RIO = 32
 };
 
 typedef struct {
@@ -141,9 +130,6 @@ typedef struct {
 	ut32 csum;
 	int perm;
 	int order;
-	ut32 priority;
-	int fd;
-	int sperm;
 	bool used;
 } RPrjMap;
 
@@ -249,8 +235,6 @@ typedef struct {
 	RVecPrjMod mods;
 	RVecPrjMap *maps;
 	bool run_cmds;
-	bool checkpoint_failed;
-	bool relative_state;
 } RPrjCursor;
 
 typedef struct {
@@ -340,7 +324,7 @@ static bool rprj_string_read(RBuffer *b, ut64 next_entry, char **s);
 static bool rprj_map_read(RBuffer *b, R2ProjectMap *map);
 static RVecPrjMap *rprj_maps_current(RPrjCursor *cur);
 static void rprj_maps_write(RPrjCursor *cur);
-static bool rprj_maps_restore(RPrjCursor *cur, RBuffer *state, HtUU *fds);
+static void rprj_maps_restore(RPrjCursor *cur);
 static bool rprj_mods_read(RBuffer *b, R2ProjectMod *mod);
 static void rprj_mods_write_one(RBuffer *b, R2ProjectMod *mod);
 static void rprj_mods_write(RPrjCursor *cur);
